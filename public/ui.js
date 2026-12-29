@@ -62,7 +62,7 @@ async function save(book, said) {
   const before = books.get(book.id);
   try {
     await saveAll([{ ...cleanBook(book), rev: book.rev }]);
-    if (said) toast(said, before ? () => save({ ...before, rev: books.get(book.id).rev }) : () => remove(book.id, true));
+    if (said) toast(said, before ? () => edit(book.id, (now) => ({ ...before, rev: now.rev })) : () => inTurn(() => remove(book.id, true)));
     return true;
   } catch (err) {
     toast(err.message);
@@ -72,13 +72,32 @@ async function save(book, said) {
   }
 }
 
+// Changes to books run one after the other, each on the result of the one before. They also wait until
+// the mouse button is up, because redrawing the page in the middle of a click would swallow the click.
+let turn = Promise.resolve(), press = null;
+const inTurn = (work) => (turn = turn.then(() => press).then(work).catch((err) => toast(err.message)));
+addEventListener('pointerdown', () => {
+  press = new Promise((done) => {
+    const up = () => setTimeout(() => ((press = null), done()), 30);
+    for (const type of ['pointerup', 'pointercancel']) addEventListener(type, up, { once: true });
+  });
+}, true);
+// Takes the current version of a book, lets `change` edit a copy, and saves it.
+const edit = (id, change, said) => inTurn(() => {
+  const old = books.get(id);
+  if (!old) return;
+  const b = structuredClone(old);
+  const next = change(b) ?? b;
+  return save(next, typeof said === 'function' ? said(next) : said);
+});
+
 async function remove(id, silent) {
   const before = books.get(id);
   try {
     await api(`books/${id}`, null, 'DELETE');
     books.delete(id);
     if ($('#book').open) $('#book').close();
-    toast(silent ? 'Annulé' : `« ${before.title} » a été supprimé`, silent ? null : () => save({ ...before, rev: 0 }));
+    toast(silent ? 'Annulé' : `« ${before.title} » a été supprimé`, silent ? null : () => inTurn(() => save({ ...before, rev: 0 })));
   } catch (err) {
     toast(err.message);
   }
@@ -247,9 +266,17 @@ function show(id) {
   d.scrollTop = 0;
 }
 
+// While someone is typing in the book details, redrawing would interrupt them, so it waits.
+const typingIn = (d) => d.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=file])');
+let late = false;
+const stops = (d) => [...d.querySelectorAll('button, input, select, textarea, summary')];
+
 function details(b) {
   const d = $('#book');
   if (!b) return void d.close();
+  if (d.dataset.id === b.id && $('.sheet', d) && typingIn(d)) return void (late = true);
+  late = false;
+  const focus = d.dataset.id === b.id ? stops(d).indexOf(document.activeElement) : -1;
   const openEdit = d.dataset.id === b.id && $('details', d)?.open;
   d.dataset.id = b.id;
   const open = openRead(b);
@@ -264,6 +291,7 @@ function details(b) {
   <section class="stack"><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
+  if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
 }
 
 const fields = (b) => `<form class="fields" data-fields novalidate>
@@ -405,11 +433,13 @@ async function run(form, work) {
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
+  if ($('#book').contains(form)) document.activeElement.blur();
   if (form.id === 'find') return void search();
   if (form.dataset.progress) {
-    const b = books.get(form.dataset.progress), p = +new FormData(form).get('p'), of = b.pages ?? 100;
-    if (p >= of) return void save(withStatus(withProgress(b, of, today()), 'read', today()), `Terminé ! « ${b.title} » est sur ton étagère.`);
-    return void save(withProgress(b, p, today()), b.pages ? `Page ${p} enregistrée` : `${p} % enregistrés`);
+    const p = +new FormData(form).get('p');
+    const finished = (b) => p >= (b.pages ?? 100);
+    return void edit(form.dataset.progress, (b) => (finished(b) ? withStatus(withProgress(b, p, today()), 'read', today()) : withProgress(b, p, today())),
+      (b) => (b.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : b.pages ? `Page ${p} enregistrée` : `${p} % enregistrés`));
   }
   if ('fields' in form.dataset) {
     return void run(form, async (f) => {
@@ -460,30 +490,20 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('button');
   if (!el) return;
   const s = el.dataset;
-  const current = () => structuredClone(books.get($('#book').dataset.id));
+  const id = $('#book').dataset.id;
   if (el.id === 'account') settings();
   else if ('close' in s) el.closest('dialog').close();
   else if (s.open) show(s.open);
   else if (s.mode) gate(s.mode);
   else if (s.status) {
-    const b = books.get(s.id);
-    if (b.status !== s.status) await save(withStatus(b, s.status, today()), s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`);
+    if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
   } else if (s.add) await add(found.book, s.add);
   else if ('manual' in s) manual();
-  else if ('remove' in s) await remove($('#book').dataset.id);
-  else if (s.unlog) {
-    const b = current();
-    openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog);
-    await save(b, 'Étape supprimée');
-  } else if (s.unread) {
-    const b = current();
-    b.reads.splice(+s.unread, 1);
-    await save(b, 'Dates supprimées');
-  } else if ('again' in s) {
-    const b = current();
-    b.reads.push({ start: null, end: today(), log: [] });
-    await save(b, 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
-  } else if ('import' in s) {
+  else if ('remove' in s) await inTurn(() => remove(id));
+  else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
+  else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
+  else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
+  else if ('import' in s) {
     el.disabled = true;
     try {
       const n = incoming.length;
@@ -511,25 +531,57 @@ document.addEventListener('click', async (e) => {
   }
 });
 
-document.addEventListener('change', async (e) => {
-  const el = e.target;
+document.addEventListener('change', (e) => {
+  const el = e.target, id = $('#book').dataset.id;
   if (el.id === 'file' && el.files[0]) return void preview(el.files[0]);
-  if (!$('#book').open || !books.has($('#book').dataset.id)) return;
-  const b = structuredClone(books.get($('#book').dataset.id));
-  if (el.id === 'rating') await save({ ...b, rating: el.value ? +el.value : null });
-  if (el.id === 'notes') await save({ ...b, notes: el.value });
+  if (!$('#book').contains(el) || !books.has(id)) return;
+  const { value } = el;
+  if (el.id === 'rating') edit(id, (b) => void (b.rating = value ? +value : null));
+  if (el.id === 'notes') edit(id, (b) => void (b.notes = value));
   if (el.dataset.read) {
-    const r = b.reads[+el.dataset.read];
-    r[el.name] = el.value || null;
-    // An earlier finish date is the usual fix for a book read long ago, so an impossible start date gives way.
-    if (el.name === 'end' && r.start > r.end) r.start = null;
-    // A finished reading without a finish date would look like one in progress.
-    if (el.name === 'end' && !el.value) b.reads.splice(+el.dataset.read, 1);
-    await save(b, r.end && el.name === 'end' ? `Déplacé en ${r.end.slice(0, 4)}` : 'Dates enregistrées');
+    // Browsers report a change for each digit typed in a date. So a typed date is saved on leaving the
+    // field or pressing Enter, and a date picked in the calendar after a short pause.
+    clearTimeout(el.timer);
+    el.dataset.dirty = '';
+    if (!('typed' in el.dataset)) el.timer = setTimeout(saveDate, 500, el);
   }
 });
+document.addEventListener('keydown', (e) => {
+  if (!e.target.dataset?.read) return;
+  if (e.key === 'Enter') e.target.blur();
+  else if (e.key !== 'Tab') (e.target.dataset.typed = ''), clearTimeout(e.target.timer);
+});
+document.addEventListener('focusout', (e) => {
+  if (e.target.dataset?.read) saveDate(e.target);
+  if ($('#book').contains(e.target)) setTimeout(() => late && inTurn(redraw));
+});
+
+function saveDate(el) {
+  clearTimeout(el.timer);
+  const { value, name, dataset } = el, id = $('#book').dataset.id, i = +dataset.read;
+  // A half-typed date reads as empty. Only a field that was really cleared may remove a date.
+  const half = el.validity.badInput || (value && value < '1900');
+  if (!('dirty' in dataset) && !half) return;
+  delete dataset.dirty;
+  delete dataset.typed;
+  if (half) {
+    toast('Date incomplète : elle n’a pas été enregistrée.');
+    el.value = books.get(id)?.reads[i]?.[name] ?? '';
+    return;
+  }
+  if ((books.get(id)?.reads[i]?.[name] ?? '') === value) return;
+  edit(id, (b) => {
+    const r = b.reads[i];
+    r[name] = value || null;
+    // An earlier finish date is the usual fix for a book read long ago, so an impossible start date gives way.
+    if (name === 'end' && r.start > r.end) r.start = null;
+    // A finished reading without a finish date would look like one in progress.
+    if (name === 'end' && !value) b.reads.splice(i, 1);
+  }, value && name === 'end' ? `Déplacé en ${value.slice(0, 4)}` : 'Dates enregistrées');
+}
 
 $('#q').addEventListener('input', search);
+$('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
 $('#settings').addEventListener('close', () => document.body.append($('#toast')));
 addEventListener('hashchange', () => (($('#q').value = ''), redraw(), scrollTo(0, 0)));
