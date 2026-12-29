@@ -153,22 +153,35 @@ const BOOKENDS = [
 ];
 export const bookend = (year) => `<li class="bookend" aria-hidden="true"><svg viewBox="0 0 42 104">${BOOKENDS[year % BOOKENDS.length]}</svg></li>`;
 
-// What stands around a bookcase. `seed` is the year plus the day, so the cats change places every day.
-// `got` lists the ids of the decorations that the year has earned. `moved` has the cats that walked here: { top, beside }.
-// `sleep` is for the night: 'here' if the cats sleep on this bookcase, or 'elsewhere'.
-export function decorate(seed, got, season, moved = {}, sleep = '') {
-  const pick = (list, n) => list[n % list.length].name;
-  const cat = (pet, pose, coat, worn) => {
+// Where the three cats are today, for each of `n` bookcases from the top of the page: { tops, beside, spare }. Each cat is
+// in one place, on one of the first four bookcases. A cat `beside` has no room on a narrow screen, and is then on top
+// instead if it is the `spare`. At night they all sleep on the first bookcase: { pile }.
+export function placeCats(n, day, night) {
+  const cats = [0, 1, 2].map((i) => COATS[(day + i) % COATS.length].name), out = Array.from({ length: n }, () => ({ tops: [] }));
+  if (night) out[0].pile = cats;
+  else if (n === 1) out[0] = { tops: cats.slice(0, 2), beside: cats[2] };
+  else if (n === 2) (out[day % 2] = { tops: [cats[0]], beside: cats[1], spare: true }), (out[1 - day % 2] = { tops: [cats[2]] });
+  else {
+    const free = n > 3 ? 1 + (day % 3) : -1; // the first bookcase always has a cat
+    [0, 1, 2, 3].filter((i) => i !== free && i < n).forEach((at, i) => (out[at] = (day + i) % 2 ? { tops: [], beside: cats[i], spare: true } : { tops: [cats[i]] }));
+  }
+  return out;
+}
+
+// What stands around a bookcase. `seed` is the year plus the day, so the cats change their poses every day.
+// `got` lists the ids of the decorations that the year has earned, and `cats` is this bookcase's part of placeCats().
+export function decorate(seed, got, season, cats, night) {
+  const cat = (pet, pose, coat, worn, spare) => {
     const data = { pet, pose: POSES[pet] ? pose % POSES[pet].length : 0, coat, worn: worn.join(' '), hat: HAT[season] ?? '' };
-    return `<button type="button" class="pet" ${Object.entries(data).map(([k, v]) => `data-${k}="${v}"`).join(' ')} aria-label="Caresser ${pet === 'pile' ? 'les trois chats' : calls(coat)}">${catDrawing(data)}</button>`;
+    return `<button type="button" class="pet${spare ? ' spare' : ''}" ${Object.entries(data).map(([k, v]) => `data-${k}="${v}"`).join(' ')} aria-label="Caresser ${pet === 'pile' ? 'les trois chats' : calls(coat)}">${catDrawing(data)}</button>`;
   };
-  const three = [0, 1, 2].map((i) => pick(COATS, seed + i)).join(' ');
-  const top = sleep ? (sleep === 'here' ? cat('pile', 0, three, got) : '') : cat('top', seed + Math.floor(seed / 3), moved.top ?? pick(COATS, seed), got);
-  const beside = sleep ? '' : cat('beside', seed, moved.beside ?? pick(COATS, seed + 1), []);
+  const top = cats.pile ? cat('pile', 0, cats.pile.join(' '), got)
+    : [...cats.tops, ...(cats.spare ? [cats.beside] : [])].map((coat, i) => cat('top', seed + i, coat, i ? [] : got, i >= cats.tops.length)).join('');
+  const beside = cats.beside ? cat('beside', seed, cats.beside, cats.tops.length ? [] : got) : '';
   // The hardest ones come first: those that don't fit in the width are left out.
   // At night the ones that give light come before them.
-  const lit = (r) => !!sleep && ['lamp', 'candle'].includes(r.id);
-  const things = REWARDS.filter((r) => got.includes(r.id) && OBJECTS[r.id]).sort((a, b) => lit(b) - lit(a) || level(b) - level(a)).map((r) => thing(r.id)).join('');
+  const lit = (r) => night && ['lamp', 'candle'].includes(r.id);
+  const things = REWARDS.filter((r) => got.includes(r.id) && OBJECTS[r.id]).sort((a, b) => !!lit(b) - !!lit(a) || level(b) - level(a)).map((r) => thing(r.id)).join('');
   const garland = GARLANDS.find((g) => got.includes(g));
   return `<div class="edge ${season}" aria-hidden="true"></div>${garland ? `<div class="garland ${garland}" aria-hidden="true"></div>` : ''}<div class="top${seed % 2 ? ' right' : ''}">${top}<div class="things" aria-hidden="true">${things}</div></div>${beside && `<div class="beside">${beside}</div>`}`;
 }

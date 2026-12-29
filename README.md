@@ -4,7 +4,7 @@ A personal reading tracker with three categories: to read, reading and read. Fin
 
 The statistics page shows the books and pages read per month or per year, the most-read authors, the average time to finish a book, and the current and longest streak of days with reading. It uses only the dates, page counts and authors already stored. A book counts on the day it was finished. A day counts for the streak if progress was saved or a book was finished on it.
 
-Three cats live around the shelves and change places every day. Each year can also earn 12 decorations for its shelf, from the books and pages read that year, the most books finished in one month, and the longest streak. They are worked out from the books, so nothing extra is stored. The list is `REWARDS` in `public/decor.js`, where the thresholds can be changed.
+Three cats live around the shelves, each in one place on one of the first four bookcases, and change places every day. Each year can also earn 12 decorations for its shelf, from the books and pages read that year, the most books finished in one month, and the longest streak. They are worked out from the books, so nothing extra is stored. The list is `REWARDS` in `public/decor.js`, where the thresholds can be changed.
 
 Tap a cat to stroke it: it purrs, rolls over or changes places with another cat. The shelves and the cats' hats follow the seasons, whose dates are `SEASONS` in `public/decor.js`. With the device's dark theme it is night: the lamp and candle that were earned light up, and the cats sleep together. Some books lie in small piles, but a series is never split between a pile and the shelf. The names that screen readers say for the cats are `called` in `COATS`.
 
