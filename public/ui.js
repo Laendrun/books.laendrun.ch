@@ -1,4 +1,4 @@
-import { FACTS, STATUSES, cleanBook, fillMissing, fromStoryGraph, newBook, openRead, parseIsbn, placeholder, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, newBook, openRead, parseIsbn, placeholder, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -14,6 +14,11 @@ const many = (n, one, more = `${one}s`) => `${count(n)} ${n < 2 ? one : more}`;
 let books = new Map();
 let me = null;
 let titles = null; // the result of the last title search: { q, state: 'wait' | 'ok' | 'error', books, message }
+let lang = 'fr'; // the language of the title search, or '' for all. This device remembers it.
+try {
+  lang = localStorage.getItem('lang') ?? 'fr';
+} catch {} // storage can be blocked
+if (lang && !Object.hasOwn(LANGS, lang)) lang = 'fr';
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -206,13 +211,14 @@ function redraw() {
 // ---------- Search and adding ----------
 
 // The books found by title in the online catalogues, or the button that starts that search.
+const languages = () => `<label class="lang">Langue <select id="lang">${[...Object.entries(LANGS).map(([k, [name]]) => [k, name]), ['', 'Toutes']].map(([k, name]) => `<option value="${k}"${k === lang ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 function others(q) {
-  if (titles?.q !== q) return q.length < 3 ? '<p>Tape au moins 3 lettres.</p>' : `<div class="acts"><button class="main" data-titles>Chercher « ${esc(q)} » dans les catalogues</button></div>`;
-  if (titles.state === 'wait') return '<p>Recherche dans les catalogues…</p>';
-  if (titles.state === 'error') return `<h2>La recherche n’a pas fonctionné</h2><p>${esc(titles.message)}</p>`;
-  if (!titles.books.length) return '<h2>Aucun livre trouvé dans les catalogues</h2><p>Essaie avec moins de mots, avec le nom de l’auteur, ou avec l’ISBN.</p>';
+  if (titles?.q !== q) return q.length < 3 ? '<p>Tape au moins 3 lettres.</p>' : `<div class="acts">${languages()}<button class="main" data-titles>Chercher « ${esc(q)} » dans les catalogues</button></div>`;
+  if (titles.state === 'wait') return `${languages()}<p>Recherche dans les catalogues…</p>`;
+  if (titles.state === 'error') return `<h2>La recherche n’a pas fonctionné</h2>${languages()}<p>${esc(titles.message)}</p>`;
+  if (!titles.books.length) return `<h2>Aucun livre trouvé dans les catalogues</h2>${languages()}<p>Essaie avec moins de mots, avec le nom de l’auteur, avec l’ISBN${lang ? ', ou dans toutes les langues' : ''}.</p>`;
   const have = new Set([...books.values()].map((b) => b.isbn));
-  return `<h2>Dans les catalogues</h2><ul class="cards">${titles.books.map((b, i) => `<li class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${i}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
+  return `<h2>Dans les catalogues</h2>${languages()}<ul class="cards">${titles.books.map((b, i) => `<li class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${i}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
 }
 
 async function searchTitles() {
@@ -221,7 +227,7 @@ async function searchTitles() {
   const mine = (titles = { q, state: 'wait' });
   redraw();
   try {
-    Object.assign(mine, { state: 'ok', books: (await api(`search?q=${encodeURIComponent(q)}`)).books });
+    Object.assign(mine, { state: 'ok', books: (await api(`search?q=${encodeURIComponent(q)}&lang=${lang}`)).books });
   } catch (err) {
     Object.assign(mine, { state: 'error', message: err.message });
   }
@@ -564,6 +570,14 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', (e) => {
   const el = e.target, id = $('#book').dataset.id;
+  if (el.id === 'lang') {
+    lang = el.value;
+    try {
+      localStorage.setItem('lang', lang);
+    } catch {}
+    if (titles?.q === $('#q').value.trim()) (titles = null), searchTitles();
+    return void $('#lang')?.focus();
+  }
   if (el.id === 'file' && el.files[0]) return void preview(el.files[0]);
   if (!$('#book').contains(el) || !books.has(id)) return;
   const { value } = el;

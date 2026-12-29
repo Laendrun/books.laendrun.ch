@@ -264,11 +264,34 @@ test('search by title', async () => {
   assert.equal((await searchBooks('cinquième saison', { get: async (u) => (u.includes('google') ? new Response('', { status: 403 }) : get(u)), googleKey: 'k' })).length, 1);
   await assert.rejects(searchBooks('saison', { get: async () => new Response('', { status: 503 }) }), /Open Library a répondu 503/);
 
-  const { browser } = app({ search: (t) => searchBooks(t, { get, googleKey: 'k' }) });
+  const { browser } = app({ search: (t, lang) => searchBooks(t, { lang, get, googleKey: 'k' }) });
   const a = browser();
   assert.equal((await a('search?q=saison')).status, 401);
   await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
   assert.equal((await a('search?q=ab')).status, 400);
   await a('books', { books: [newBook({ title: 'La Cinquième Saison, T1', isbn: want.isbn, manual: ['title'] }, '2026-01-01')] });
   assert.deepEqual((await a('search?q=saison%20jemisin')).books, [{ ...want, title: 'La Cinquième Saison, T1' }]);
+});
+
+test('search in one language', async () => {
+  const asked = [];
+  const get = async (u) => {
+    asked.push(decodeURIComponent(u));
+    return new Response(JSON.stringify(u.includes('openlibrary')
+      ? { docs: [['Harry Potter à l’école', '9782070643028', ['fre']], ['Harry Potter und der Stein', '9783551551672', ['ger']], ['Harry Potter, sans langue', '9782070619191']].map(([title, isbn, language]) => ({ editions: { docs: [{ title, isbn: [isbn], language }] } })) }
+      : { items: [['Harry Potter 1', '9780747532699', 'en'], ['Harry Potter 2', '9789999999991', 'fr-CA']].map(([title, identifier, language]) => ({ volumeInfo: { title, language, industryIdentifiers: [{ identifier }] } })) }));
+  };
+  const isbns = async (lang) => (await searchBooks('harry potter', { lang, get, googleKey: 'k' })).map((b) => b.isbn).sort();
+  assert.deepEqual(await isbns('fr'), ['9782070619191', '9782070643028', '9789999999991']);
+  assert.ok(asked.some((u) => u.includes('langRestrict=fr')) && asked.some((u) => u.includes('language:fre')));
+  assert.deepEqual(await isbns('de'), ['9783551551672']);
+  assert.equal((await isbns('')).length, 5);
+
+  const { browser } = app({ search: (t, lang) => searchBooks(t, { lang, get }) });
+  const a = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await a('books', { books: [newBook({ title: 'Harry Potter en anglais', isbn: '9780747532699' }, '2026-01-01')] });
+  assert.equal((await a('search?q=harry%20potter&lang=fr')).books.length, 2);
+  assert.equal((await a('search?q=harry%20potter&lang=en')).books.length, 1);
+  assert.equal((await a('search?q=harry%20potter&lang=xx')).status, 400);
 });

@@ -224,3 +224,14 @@ export function splitKnown(incoming, existing) {
   }
   return { fresh, known };
 }
+
+// Languages for the title search: [name, code at Open Library, start of the ISBNs of that language area].
+export const LANGS = {
+  fr: ['Français', 'fre', /^(9782|97910)/],
+  en: ['Anglais', 'eng', /^978[01]/],
+  de: ['Allemand', 'ger', /^9783/],
+  it: ['Italien', 'ita', /^(97888|97912)/],
+  es: ['Espagnol', 'spa', /^97884/],
+};
+// `said` is what a catalogue says. Without it, the ISBN tells the language area of the publisher.
+export const inLang = (lang, isbn, said = []) => !LANGS[lang] || (said.length ? said.some((l) => l === LANGS[lang][1] || l.split('-')[0] === lang) : LANGS[lang][2].test(isbn));

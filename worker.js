@@ -12,7 +12,7 @@ export default {
       address: request.headers.get('cf-connecting-ip') ?? 'unknown',
       allow: async (kind, key) => (await (kind === 'auth' ? env.AUTH_LIMIT : env.LOOKUP_LIMIT).limit({ key })).success,
       lookup: (isbns) => lookup(isbns, { googleKey: env.GOOGLE_BOOKS_KEY }),
-      search: (text) => searchBooks(text, { googleKey: env.GOOGLE_BOOKS_KEY }),
+      search: (text, lang) => searchBooks(text, { lang, googleKey: env.GOOGLE_BOOKS_KEY }),
     });
   },
 

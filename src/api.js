@@ -1,5 +1,5 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
-import { FACTS, cleanBook, parseIsbn } from '../public/books.js';
+import { FACTS, LANGS, cleanBook, inLang, parseIsbn } from '../public/books.js';
 import { findKnown, known, learn, share } from './catalog.js';
 import { pickBest } from './lookup.js';
 
@@ -223,12 +223,14 @@ async function route(request, ctx) {
   if (call === 'GET search') {
     const text = (url.searchParams.get('q') ?? '').trim().replace(/\s+/g, ' ');
     if (text.length < 3 || text.length > 150) fail(400, 'Tape au moins 3 caractères.');
+    const lang = url.searchParams.get('lang') ?? '';
+    if (lang && !Object.hasOwn(LANGS, lang)) fail(400, 'Cette langue n’est pas proposée.');
     await limit('lookup', user.id);
     // What people here entered comes first, and corrects what the catalogues say about the same ISBN.
-    const own = await findKnown(db, text);
+    const own = (await findKnown(db, text)).filter((b) => inLang(lang, b.isbn));
     let news = [];
     try {
-      news = await ctx.search(text);
+      news = await ctx.search(text, lang);
     } catch (err) {
       if (!own.length) throw err;
     }

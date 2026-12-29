@@ -1,4 +1,4 @@
-import { parseIsbn } from '../public/books.js';
+import { LANGS, inLang, parseIsbn } from '../public/books.js';
 
 // Finds books by ISBN. Open Library first; Google Books for the rest, if there is a key for it.
 // lookupBnf() is only for the nightly job, because the BnF can take 10 to 25 seconds to answer.
@@ -78,28 +78,29 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
 }
 
 // Finds books by title, author or both. Only editions with an ISBN are returned, the best matches first.
-export async function searchBooks(text, { googleKey, get = fetch } = {}) {
+// `lang` is a key of LANGS, or empty for every language.
+export async function searchBooks(text, { lang = '', googleKey, get = fetch } = {}) {
   const openLibrary = async () => {
-    const fields = 'key,title,author_name,editions,editions.key,editions.title,editions.subtitle,editions.isbn,editions.cover_i,editions.number_of_pages,editions.publish_year';
+    const fields = 'key,title,author_name,editions,editions.key,editions.title,editions.subtitle,editions.isbn,editions.language,editions.cover_i,editions.number_of_pages,editions.publish_year';
     // `isbn:*` asks for an edition that has an ISBN. Signs such as : and " would be read as commands.
-    const params = new URLSearchParams({ q: `${text.replace(/[^\p{L}\p{N}'’ -]+/gu, ' ')} isbn:*`, lang: 'fr', limit: '20', fields });
+    const params = new URLSearchParams({ q: `${text.replace(/[^\p{L}\p{N}'’ -]+/gu, ' ')} isbn:*${LANGS[lang] ? ` language:${LANGS[lang][1]}` : ''}`, lang: lang || 'fr', limit: '20', fields });
     const res = await get(`https://openlibrary.org/search.json?${params}`, { headers: { 'user-agent': 'Bookshelf (personal reading tracker)' }, signal: AbortSignal.timeout(12000) });
     if (!res.ok) throw new Error(`Open Library a répondu ${res.status}`);
     return ((await res.json()).docs ?? []).map((d) => {
       const e = d.editions?.docs?.[0] ?? {};
       return {
-        isbn: firstIsbn(e.isbn), title: withSubtitle(e), authors: (d.author_name ?? []).slice(0, 3).join(', '),
+        said: e.language ?? [], isbn: firstIsbn(e.isbn), title: withSubtitle(e), authors: (d.author_name ?? []).slice(0, 3).join(', '),
         pages: e.number_of_pages > 0 ? e.number_of_pages : null, published: year(String(e.publish_year?.[0] ?? '')),
         cover: e.cover_i > 0 ? `https://covers.openlibrary.org/b/id/${e.cover_i}-L.jpg` : '',
       };
     });
   };
-  const googleBooks = async () => (await google(text, googleKey, get, '&maxResults=30&printType=books')).map(({ volumeInfo: v = {} }) => ({
-    isbn: firstIsbn(v.industryIdentifiers?.map((i) => i.identifier)), title: withSubtitle(v), authors: (v.authors ?? []).join(', '),
+  const googleBooks = async () => (await google(text, googleKey, get, `&maxResults=30&printType=books${LANGS[lang] ? `&langRestrict=${lang}` : ''}`)).map(({ volumeInfo: v = {} }) => ({
+    said: v.language ? [v.language] : [], isbn: firstIsbn(v.industryIdentifiers?.map((i) => i.identifier)), title: withSubtitle(v), authors: (v.authors ?? []).join(', '),
     pages: v.pageCount > 0 ? v.pageCount : null, published: year(v.publishedDate), cover: (v.imageLinks?.thumbnail ?? '').replace(/^http:/, 'https:'),
   }));
   const answers = await Promise.allSettled([googleKey ? googleBooks() : [], openLibrary()]);
-  const lists = answers.map((a) => (a.status === 'fulfilled' ? a.value : []));
+  const lists = answers.map((a) => (a.status === 'fulfilled' ? a.value.filter((b) => inLang(lang, b.isbn, b.said)).map(({ said, ...b }) => b) : []));
   const failed = answers.find((a) => a.status === 'rejected');
   // Both search inside the books too, so keep only those whose title or author has the words.
   const books = pickBest(text, lists[0].flatMap((b, i) => [b, lists[1][i]]).concat(lists[1].slice(lists[0].length)).filter(Boolean));

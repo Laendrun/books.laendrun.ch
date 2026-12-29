@@ -66,6 +66,7 @@ main{padding-block:12px 80px}
 .found{display:grid;gap:18px;margin-bottom:44px}.found h2{font-size:28px}
 .found .card{max-width:640px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
+.lang{display:inline-flex;align-items:center;gap:10px;justify-self:start}.lang select{width:auto}
 
 dialog{border:0;border-radius:16px;padding:0;width:min(760px,100% - 24px);max-height:calc(100dvh - 24px);background:var(--paper);color:var(--ink)}
 dialog::backdrop{background:#1a0812b0}
