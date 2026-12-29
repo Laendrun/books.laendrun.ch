@@ -6,7 +6,8 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
+import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { decorate, earned } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
 function app(extra) {
@@ -385,4 +386,21 @@ test('streak', () => {
   assert.deepEqual(readingStreak(books, '2026-03-30'), { current: 2, longest: 3, today: false }); // the day isn't over
   assert.deepEqual(readingStreak(books, '2026-03-31'), { current: 0, longest: 3, today: false });
   assert.deepEqual(readingStreak([], '2026-03-31'), { current: 0, longest: 0, today: false });
+});
+
+test('decorations', () => {
+  const log = (...days) => days.map((d) => ({ d, p: 10, of: 100 }));
+  const mk = (pages, ...reads) => newBook({ title: 'x', pages, status: 'read', reads: reads.map(([end, ...days]) => ({ start: null, end, log: log(...days) })) }, '2026-01-01');
+  const books = [mk(600, ['2026-01-02', '2025-12-30', '2025-12-31', '2026-01-01']), mk(500, ['2026-01-20'], ['2025-05-01']), mk(null, ['2026-02-01']), mk(200)];
+  const feats = yearFeats(books, 2026, '2026-03-01');
+  assert.deepEqual(feats, [
+    { year: 2026, books: 3, pages: 1100, month: 2, streak: 4 }, // the streak began in 2025
+    { year: 2025, books: 1, pages: 500, month: 1, streak: 2 },
+    { year: null, books: 1, pages: 200, month: 0, streak: 0 }, // no finish date
+  ]);
+  assert.deepEqual(feats.map((f) => earned(f).map((r) => r.id).join(' ')), ['scarf candle flags', '', '']);
+  assert.deepEqual(yearFeats([], 2026, '2026-03-01'), [{ year: 2026, books: 0, pages: 0, month: 0, streak: 0 }]);
+  // Every pair of day and year gives two different cats, and only the best garland hangs.
+  for (let seed = 0; seed < 40; seed++) assert.equal(new Set(decorate(seed, []).match(/black|gray|cream/g)).size, 2);
+  assert.match(decorate(1, ['flags', 'lights', 'stars']), /garland stars/);
 });
