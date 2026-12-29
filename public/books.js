@@ -176,6 +176,31 @@ function together(items) {
   return [...groups.values()].flatMap((g) => g.sort((a, b) => (a.book.volume ?? Infinity) - (b.book.volume ?? Infinity) || 0));
 }
 
+// Splits the books of a shelf into standing ones and small piles: [[x], [x], [x, y, z], ...]. The order stays the same,
+// from top to bottom in a pile, and a series is never partly in one. `thickness` tells how thick a book is, in pixels.
+export function arrange(items, thickness) {
+  const out = [], series = (x) => x && x.book.series && sameSeries(x.book.series);
+  const cuts = (i) => series(items[i]) && series(items[i]) === series(items[i - 1]); // a pile can't begin or end here
+  let standing = 0;
+  for (let i = 0; i < items.length;) {
+    let n = 0, high = 0;
+    // The title decides how many books stand before a pile, so that shelves differ but stay the same every day.
+    if (standing >= 5 + (items[i].book.title.length % 4) && !cuts(i)) {
+      let sum = 0;
+      for (let k = 1; k <= 4 && i + k < items.length; k++) { // the last book always stands
+        sum += thickness(items[i + k - 1].book);
+        if (sum > 150) break;
+        if (!cuts(i + k)) (n = k), (high = sum);
+      }
+    }
+    if (n < 3 && (n < 2 || high < 80)) n = 1; // too small for a pile
+    out.push(items.slice(i, i + n));
+    standing = n > 1 ? 0 : standing + 1;
+    i += n;
+  }
+  return out;
+}
+
 const sameSeries = (name) => name.trim().toLowerCase();
 
 // The books of a series in reading order. Books without a number come last.

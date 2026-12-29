@@ -56,6 +56,13 @@ const ON_TOP = [
 const ROLLED = (c, o) => `<g class="tail">${tail(c, 'M92 74c12 2 16-6 14-14', 'M106 62v-2')}</g>
     <path d="M22 80c-6-20 16-29 40-29 26 0 40 12 34 29z" fill="${c.fur}"/>${marks(c, 'M50 80l1-6M62 80v-7M74 80l-1-6M85 80l-2-5')}<path d="M40 60q22-13 46 1-22 14-46-1z" fill="${c.light}"/>
     <g class="paws">${leg(c, 'M47 58l-5-15M59 56l1-16M79 57l4-14M89 62l9-10', 9)}${line(c.paw, 9, 'M42.5 44.5l-.5-1.5M60 41v-1M82.5 44.5l.5-1.5M97 53l1-1')}</g>${head(c, 24, 63, { ...o, hat: '', worn: (o.worn ?? []).filter((x) => x !== 'crown'), turn: -155 })}`;
+// At night all three sleep in one pile. The one on the left wears what the year has earned.
+const PILE = (coats, o) => {
+  const sleeper = (c, more) => `<path class="breath" d="M14 80C8 54 34 43 60 45c28 1 42 15 40 35z" fill="${c.fur}"/>${marks(c, 'M48 47l1 9M59 46v11M70 47l-1 12M81 51l-3 11M91 58l-5 9')}${tail(c, 'M94 72c0 6-20 5-44 4', 'M53 76h-3')}${head(c, 31, 64, { asleep: true, ...more, turn: -6 })}`;
+  const [left, above, right] = coats;
+  return `<g transform="translate(40 -26)">${sleeper(above, { happy: o.happy, hat: o.hat })}</g><g transform="translate(176 0) scale(-1 1)">${sleeper(right, { happy: o.happy })}</g>${sleeper(left, o)}
+    <g class="zzz" fill="none" stroke="#fbe6df" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M50 14h6l-6 7h6"/><path d="M61 1h8l-8 9h8"/></g>`;
+};
 // Cats on the floor, to the right of the bookcase. Their feet are at y=120, and the wood is at x=0.
 const BESIDE = [
   // reaching up along the wood
@@ -100,7 +107,7 @@ const OBJECTS = {
   lamp: [52, `<path class="glow" d="M10 32h32l8 38H2z" fill="#ffe27a" opacity=".55"/>${line('#c9893a', 4, 'M26 33v31')}<path d="M15 5h22l9 28H6z" fill="#c8102e"/><path d="M28 5h9l9 28H31z" fill="#0002"/><path d="M13 70q1-8 13-8t13 8z" fill="#c9893a"/>`],
   telescope: [60, `${line('#8a4b25', 4, 'M30 38L18 68M30 38l12 30M30 38v28')}<g transform="rotate(-28 30 34)"><path d="M4 28h16v12H4z" fill="#d79a1c"/><path d="M18 26h20v16H18z" fill="#1f3fbf"/><path d="M36 23h18v22H36z" fill="#3a5bdc"/><path d="M51 21h5v26h-5z" fill="#d79a1c"/></g><circle cx="30" cy="38" r="4" fill="#f2c230"/>`],
 };
-const thing = (id) => drawing('thing', OBJECTS[id][0], 70, OBJECTS[id][1]);
+const thing = (id) => drawing(`thing ${id}`, OBJECTS[id][0], 70, OBJECTS[id][1]);
 const GARLANDS = ['stars', 'lights', 'flags']; // the best one is hung
 
 // ---------- Seasons ----------
@@ -131,25 +138,39 @@ const POSES = { top: ON_TOP, beside: BESIDE };
 const COLOUR = Object.fromEntries(COATS.map((c) => [c.name, c]));
 // Draws the cat described by the data of its button. `mood` is what stroking it does: 'purr' or 'roll'.
 export function catDrawing({ pet, pose, coat, worn, hat }, mood) {
-  const c = COLOUR[coat], o = { worn: worn.split(' '), hat, happy: !!mood };
+  const o = { worn: worn.split(' '), hat, happy: !!mood };
+  if (pet === 'pile') return drawing('cat', 176, 80, PILE(coat.split(' ').map((name) => COLOUR[name]), o));
+  const c = COLOUR[coat];
   return drawing(`cat ${coat}`, 110, pet === 'top' ? 80 : 120, (mood === 'roll' ? ROLLED : POSES[pet][pose])(c, o));
 }
 export const calls = (coat) => COLOUR[coat].called;
 
+// What holds the last book. Each year has its own.
+const BOOKENDS = [
+  '<path d="M3 104V34q0-5 5-5t5 5v62h21q4 0 4 8z" fill="#d79a1c"/><path d="M3 104v-8h31q4 0 4 8z" fill="#b57c12"/><circle cx="8" cy="29" r="6" fill="#f2c230"/>',
+  '<path d="M3 104V44c22 2 35 20 35 60z" fill="#d9d4dc"/><path d="M3 70c10-4 14 4 32 8M3 88c12 4 20-4 34 2" fill="none" stroke="#a9a1b0" stroke-width="2.5" stroke-linecap="round"/>',
+  '<path d="M3 104V58l17-18 17 18v46z" fill="#c8102e"/><path d="M0 60l20-22 20 22" fill="none" stroke="#7d0a1c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 104V86q0-6 6-6t6 6v18z" fill="#7d0a1c"/><rect class="window" x="14" y="62" width="12" height="11" rx="1.5" fill="#ffe27a"/>',
+];
+export const bookend = (year) => `<li class="bookend" aria-hidden="true"><svg viewBox="0 0 42 104">${BOOKENDS[year % BOOKENDS.length]}</svg></li>`;
+
 // What stands around a bookcase. `seed` is the year plus the day, so the cats change places every day.
 // `got` lists the ids of the decorations that the year has earned. `moved` has the cats that walked here: { top, beside }.
-export function decorate(seed, got, season, moved = {}) {
+// `sleep` is for the night: 'here' if the cats sleep on this bookcase, or 'elsewhere'.
+export function decorate(seed, got, season, moved = {}, sleep = '') {
   const pick = (list, n) => list[n % list.length].name;
   const cat = (pet, pose, coat, worn) => {
-    const data = { pet, pose: pose % POSES[pet].length, coat, worn: worn.join(' '), hat: HAT[season] ?? '' };
-    return `<button type="button" class="pet" ${Object.entries(data).map(([k, v]) => `data-${k}="${v}"`).join(' ')} aria-label="Caresser ${calls(coat)}">${catDrawing(data)}</button>`;
+    const data = { pet, pose: POSES[pet] ? pose % POSES[pet].length : 0, coat, worn: worn.join(' '), hat: HAT[season] ?? '' };
+    return `<button type="button" class="pet" ${Object.entries(data).map(([k, v]) => `data-${k}="${v}"`).join(' ')} aria-label="Caresser ${pet === 'pile' ? 'les trois chats' : calls(coat)}">${catDrawing(data)}</button>`;
   };
-  const top = cat('top', seed + Math.floor(seed / 3), moved.top ?? pick(COATS, seed), got);
-  const beside = cat('beside', seed, moved.beside ?? pick(COATS, seed + 1), []);
+  const three = [0, 1, 2].map((i) => pick(COATS, seed + i)).join(' ');
+  const top = sleep ? (sleep === 'here' ? cat('pile', 0, three, got) : '') : cat('top', seed + Math.floor(seed / 3), moved.top ?? pick(COATS, seed), got);
+  const beside = sleep ? '' : cat('beside', seed, moved.beside ?? pick(COATS, seed + 1), []);
   // The hardest ones come first: those that don't fit in the width are left out.
-  const things = REWARDS.filter((r) => got.includes(r.id) && OBJECTS[r.id]).sort((a, b) => level(b) - level(a)).map((r) => thing(r.id)).join('');
+  // At night the ones that give light come before them.
+  const lit = (r) => !!sleep && ['lamp', 'candle'].includes(r.id);
+  const things = REWARDS.filter((r) => got.includes(r.id) && OBJECTS[r.id]).sort((a, b) => lit(b) - lit(a) || level(b) - level(a)).map((r) => thing(r.id)).join('');
   const garland = GARLANDS.find((g) => got.includes(g));
-  return `<div class="edge ${season}" aria-hidden="true"></div>${garland ? `<div class="garland ${garland}" aria-hidden="true"></div>` : ''}<div class="top${seed % 2 ? ' right' : ''}">${top}<div class="things" aria-hidden="true">${things}</div></div><div class="beside">${beside}</div>`;
+  return `<div class="edge ${season}" aria-hidden="true"></div>${garland ? `<div class="garland ${garland}" aria-hidden="true"></div>` : ''}<div class="top${seed % 2 ? ' right' : ''}">${top}<div class="things" aria-hidden="true">${things}</div></div>${beside && `<div class="beside">${beside}</div>`}`;
 }
 const level = (r) => REWARDS.filter((x) => x.of === r.of).indexOf(r);
 
