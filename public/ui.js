@@ -135,12 +135,18 @@ function toast(message, undo) {
 // ---------- Drawing books ----------
 
 const COLOURS = [['#1f3fbf', '#fff'], ['#c8102e', '#fff'], ['#f2c230', '#2a1020'], ['#0f6b5c', '#fff'], ['#f6efe2', '#2a1020'], ['#3a1a2e', '#f3a797'], ['#e8622c', '#2a1020'], ['#7b2d8b', '#fff'], ['#8ec5d6', '#2a1020'], ['#c9bd8f', '#2a1020'], ['#ef8fa8', '#2a1020']];
-// The look comes from the title, so a book looks the same every time.
+const COLOUR_NAMES = ['Bleu', 'Rouge', 'Jaune', 'Vert', 'Crème', 'Prune', 'Orange', 'Violet', 'Bleu clair', 'Sable', 'Rose'];
+// Black or white text, whichever is easier to read on this colour.
+function textOn(colour) {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(colour.slice(i, i + 2), 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#2a1020' : '#fff';
+}
+// The look comes from the title, so a book looks the same every time. Its owner can choose another colour.
 function look(b) {
   let h = 2166136261;
   for (const c of b.title + b.authors) h = Math.imul(h ^ c.charCodeAt(), 16777619) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
-  const [c, t] = COLOURS[h % COLOURS.length];
+  const [c, t] = b.colour ? COLOURS.find((x) => x[0] === b.colour) ?? [b.colour, textOn(b.colour)] : COLOURS[h % COLOURS.length];
   return { c, t, font: (h >>> 8) % 3, band: (h >>> 12) % 4, height: Math.max(148 + ((h >>> 16) % 48), Math.min(200, 44 + b.title.length * 8)), width: Math.round(Math.min(62, Math.max(26, (b.pages ?? 280) / 11))) };
 }
 function spine(b, read) {
@@ -156,7 +162,7 @@ document.addEventListener('error', (e) => e.target.matches?.('.cover img') && e.
 document.addEventListener('load', (e) => e.target.matches?.('.cover img') && e.target.naturalWidth < 10 && e.target.remove(), true);
 
 const PLANT = '<li class="plant" aria-hidden="true"><svg viewBox="0 0 58 104"><g fill="none" stroke="#3f8f4f" stroke-width="9" stroke-linecap="round"><path d="M29 70C28 46 27 30 30 8"/><path d="M27 70C22 50 16 40 8 30"/><path d="M31 70c5-20 11-30 19-38" stroke="#5fb368"/><path d="M29 72c-6-10-13-14-22-16" stroke="#5fb368"/></g><path fill="#f6efe2" d="M10 66h38l-5 38H15z"/><path fill="#0002" d="M36 66h12l-5 38h-9z"/></svg></li>';
-const bookcase = (items) => `<div class="case"><ul>${items.map((x) => spine(x.book, x.read)).join('')}${PLANT}</ul></div>`;
+const bookcase = (items, end = PLANT) => `<div class="case"><ul>${items.map((x) => spine(x.book, x.read)).join('')}${end}</ul></div>`;
 
 // The plant stands beside the last book. If it would need a shelf of its own, it is left out.
 function tidyPlants() {
@@ -358,7 +364,7 @@ function show(id) {
 }
 
 // While someone is typing in the book details, redrawing would interrupt them, so it waits.
-const typingIn = (d) => d.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=file])');
+const typingIn = (d) => d.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=file], [type=color])');
 let late = false;
 const stops = (d) => [...d.querySelectorAll('button, input, select, textarea, summary')];
 
@@ -383,6 +389,8 @@ function details(b) {
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack"><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
     <datalist id="all-series">${seriesNames([...books.values()]).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>${siblings(b)}</section>
+  <section class="stack"><h3>Couleur sur l’étagère</h3><div class="paint"><div inert>${bookcase([{ book: b }], '')}</div><div class="acts">${COLOURS.map(([c], i) => `<button class="dab" data-colour="${c}" style="--c:${c}" aria-label="${COLOUR_NAMES[i]}" title="${COLOUR_NAMES[i]}" aria-pressed="${b.colour === c}"></button>`).join('')}
+    <label class="own">Autre couleur<input type="color" id="colour" value="${look(b).c}"></label>${b.colour ? '<button data-colour="">Couleur automatique</button>' : ''}</div></div></section>
   <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
   if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
 }
@@ -610,6 +618,7 @@ document.addEventListener('click', async (e) => {
   else if ('remove' in s) await inTurn(() => remove(id));
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
   else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
+  else if ('colour' in s) await edit(id, (b) => void (b.colour = s.colour), 'Couleur enregistrée');
   else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
   else if ('import' in s) {
     el.disabled = true;
@@ -654,6 +663,7 @@ document.addEventListener('change', (e) => {
   const { value } = el;
   if (el.id === 'rating') edit(id, (b) => void (b.rating = value ? +value : null));
   if (el.id === 'notes') edit(id, (b) => void (b.notes = value));
+  if (el.id === 'colour') edit(id, (b) => void (b.colour = value), 'Couleur enregistrée');
   if (el.id === 'series') {
     const name = value.trim();
     // An existing name typed with other capitals stays one series.
