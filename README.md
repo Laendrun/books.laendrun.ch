@@ -37,7 +37,15 @@ ISBNs are looked up in Open Library, which is free and needs no key. Google Book
 
 On a phone whose browser can read barcodes, such as Chrome on Android, the "Scanner" button reads the ISBN with the camera. The picture never leaves the phone. Scanning needs HTTPS.
 
-The site can be installed as an app, from "Compte" or from the browser's menu. It needs a connection, because nothing is kept for offline use.
+The site can be installed as an app, from "Compte" or from the browser's menu. It also opens without a connection.
+
+## Offline
+
+`public/sw.js` keeps a copy of the site's files, and the page keeps the last version of the signed-in person's books. Offline, someone can look at their books, save the page they are at, and start or finish a book. Adding books and every other change need a connection. Cover images aren't kept, so the drawn covers show instead.
+
+Progress saved offline waits in `localStorage`, apart for each account, as small steps with the day they were made (`replay` in `public/books.js`). Back online, the page loads the latest books, does the steps on them, and saves. So a change made on another device stays, and the day counts for the streak. If two devices saved a page for the same day, the one further in the book is kept.
+
+Signing out deletes the books kept on the device. Progress not sent yet stays for that account only, and is sent the next time it signs in there.
 
 While someone types a title or an author, the site shows matching books from the `catalogue` table that all accounts share. Pressing Enter also asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed. The language filter uses what the catalogues say about each edition, or else the start of its ISBN.
 

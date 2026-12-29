@@ -161,7 +161,7 @@ async function route(request, ctx) {
 
   if (call === 'GET books') {
     const { results } = await db.prepare('SELECT rev, data FROM books WHERE user_id = ?').bind(user.id).all();
-    return json({ books: results.map((r) => ({ ...JSON.parse(r.data), rev: r.rev })) });
+    return json({ name: user.name, books: results.map((r) => ({ ...JSON.parse(r.data), rev: r.rev })) });
   }
 
   // Saves up to 100 books. Each carries the `rev` it was loaded with, or 0 if it is new.

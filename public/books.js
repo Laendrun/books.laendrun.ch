@@ -134,13 +134,46 @@ export function withStatus(book, status, today) {
 }
 
 // Records the page (or the percentage, if the book has no page count). One entry a day is kept.
-export function withProgress(book, p, today) {
+export function withProgress(book, p, today, of = book.pages ?? 100) {
   const b = structuredClone(book);
   let open = openRead(b);
   if (!open) b.reads.push((open = { start: today, end: null, log: [] }));
-  const of = b.pages ?? 100;
   open.log = [...open.log.filter((e) => e.d !== today), { d: today, p: Math.max(0, Math.min(of, Math.round(p))), of }].sort((x, y) => (x.d < y.d ? -1 : 1));
   return b;
+}
+
+// Progress is written down as small steps, so that one made offline can be repeated later on whatever the server has by then:
+// { id, day, p, of, had } for a page, where `had` is the page the server had for that day, and
+// { id, day, status } for a book that was started or finished. `n` identifies the step.
+const ORDER = Object.keys(STATUSES);
+export const isForward = (from, to) => ORDER.indexOf(to) > ORDER.indexOf(from);
+
+// Returns the book with the step done, the same book if there is nothing left to do, or null if it no longer fits.
+// Doing a step twice changes nothing more, because the answer to the first time can get lost.
+export function replay(book, step) {
+  const { day, p, of } = step;
+  if (step.status) return isForward(book.status, step.status) ? withStatus(book, step.status, day) : book;
+  // A book finished on another device in the meantime still gets the page, so that the day counts for the streak.
+  const at = book.status === 'reading' ? book.reads.indexOf(openRead(book)) : book.reads.findLastIndex((r) => r.end >= day && !(r.start > day));
+  if (book.status !== 'reading' && (book.status !== 'read' || at < 0)) return null;
+  const e = book.reads[at]?.log.find((x) => x.d === day);
+  // Another device saved a page for the same day: the one further in the book stays.
+  if (e && e.p !== step.had && e.p / e.of >= p / of) return book;
+  if (book.status === 'reading') return withProgress(book, p, day, of);
+  const b = structuredClone(book), read = b.reads[at];
+  read.log = [...read.log.filter((x) => x.d !== day), { d: day, p, of }].sort((x, y) => (x.d < y.d ? -1 : 1));
+  return b;
+}
+
+// Does all steps on a Map of books. Returns the new Map, and the steps that no longer fit.
+export function replayAll(saved, steps) {
+  const books = new Map(saved), lost = [];
+  for (const s of steps) {
+    const b = books.get(s.id), next = b && replay(b, s);
+    if (next) books.set(s.id, next);
+    else lost.push(s);
+  }
+  return { books, lost };
 }
 
 // [{ year, items: [{ book, read }] }], newest year first. A book read twice stands on both shelves.
