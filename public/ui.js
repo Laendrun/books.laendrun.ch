@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -24,6 +24,8 @@ let closed = new Set();
 try {
   closed = new Set(JSON.parse(localStorage.getItem('closed') ?? '[]'));
 } catch {}
+let statYear = null; // the year chosen on the statistics page, 0 for all years, or null for the latest one
+let statTable = false; // whether its table is open
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -210,7 +212,42 @@ const VIEWS = {
       return group(name.trim().toLowerCase(), esc(name), [`${n('toread')} à lire`, n('reading') && `${n('reading')} en cours`, n('read') && many(n('read'), 'lu')].filter(Boolean).join(', '), all.filter((b) => b.status === 'toread'));
     }).join('') + (alone.length ? group('', 'Hors série', `${alone.length} à lire`, alone) : '');
   },
+  stats() {
+    const now = new Date().getFullYear(), all = [...books.values()], { years } = readingStats(all, null, now);
+    if (!by('read').length && !years.length) return empty('Pas encore de statistiques', 'Elles apparaîtront ici dès que tu auras terminé un livre.');
+    const year = statYear === 0 || years.includes(statYear) ? statYear : years[0] ?? 0;
+    const s = readingStats(all, year || null, now);
+    const run = readingStreak(all, today());
+    const long = (at) => (year ? `${MONTHS[at - 1]} ${year}` : String(at));
+    const tile = (label, value, note) => `<div class="tile"><h3>${label}</h3><p class="figure">${value}</p>${note ? `<p class="soft">${note}</p>` : ''}</div>`;
+    const shown = s.authors.slice(0, 10), rest = s.authors.length - shown.length, top = shown[0]?.books;
+    const per = year ? 'par mois' : 'par année';
+    const left = [
+      s.noPages && `${many(s.noPages, 'livre')} sans nombre de pages ${s.noPages < 2 ? 'manque' : 'manquent'} dans les pages lues.`,
+      s.undated && `${many(s.undated, 'livre lu', 'livres lus')} sans date de fin ${s.undated < 2 ? 'manque' : 'manquent'} ici${year ? '' : ', sauf dans les auteurs'}.`,
+    ].filter(Boolean);
+    return `<div class="stats"><h2>Statistiques</h2>
+      <div class="tiles">${tile('Jours de lecture d’affilée', many(run.current, 'jour'), run.today ? 'Tu as lu aujourd’hui' : run.current ? 'Enregistre ta page aujourd’hui pour continuer' : 'Enregistre ta page pour commencer')}${tile('Record', many(run.longest, 'jour'), run.current && run.current === run.longest ? 'C’est maintenant&nbsp;!' : '')}</div>
+      <div class="top"><label class="lang">Période <select id="stat-year">${years.map((y) => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('')}<option value="0"${year ? '' : ' selected'}>Toutes les années</option></select></label></div>
+      <div class="tiles">${tile('Livres lus', count(s.books))}${tile('Pages lues', count(s.pages))}${tile('Temps moyen pour finir un livre', s.days ? many(s.days < 10 ? Math.round(s.days * 10) / 10 : Math.round(s.days), 'jour') : '–', s.timed ? `Sur ${many(s.timed, 'lecture')} avec une date de début` : 'Aucune lecture avec une date de début')}</div>
+      <div class="graphs">${chart(`Livres lus ${per}`, s.bars, 'books', 'livre', long)}${chart(`Pages lues ${per}`, s.bars, 'pages', 'page', long)}
+      ${shown.length ? `<section class="graph"><h3>Auteurs les plus lus</h3><ol class="authors">${shown.map((a) => `<li><span>${esc(a.name)}</span><i style="--n:${a.books / top}"></i><b>${a.books}<span class="hide"> ${a.books < 2 ? 'livre' : 'livres'}</span></b></li>`).join('')}</ol>${rest ? `<p class="soft">Et ${many(rest, 'autre auteur', 'autres auteurs')}</p>` : ''}</section>` : ''}</div>
+      <details id="stat-table"${statTable ? ' open' : ''}><summary>Voir les chiffres</summary><table><thead><tr><th scope="col">${year ? 'Mois' : 'Année'}</th><th scope="col">Livres</th><th scope="col">Pages</th></tr></thead><tbody>${s.bars.map((b) => `<tr><th scope="row">${long(b.at)}</th><td>${count(b.books)}</td><td>${count(b.pages)}</td></tr>`).join('')}</tbody></table></details>
+      <p class="soft">Un livre compte, avec toutes ses pages, à la date où tu l’as terminé.${left.length ? ` ${left.join(' ')}` : ''}</p></div>`;
+  },
 };
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+// One column for each month or year. Hovering, tapping or tabbing to a column shows its number.
+function chart(title, bars, key, unit, long) {
+  const most = Math.max(...bars.map((b) => b[key]));
+  // The step between the lines is 1, 2 or 5, or one of these with zeros. There are at most 4 lines.
+  const ten = 10 ** Math.floor(Math.log10(Math.max(1, most / 4)));
+  const step = [1, 2, 5, 10].map((n) => n * ten).find((n) => n * 4 >= most), lines = Math.max(1, Math.ceil(most / step)), top = step * lines;
+  const every = Math.ceil(bars.length / 12); // with many years, only some of them fit under the columns
+  const short = (at) => (at > 12 ? at : MONTHS[at - 1][0].toUpperCase());
+  return `<section class="graph"><h3>${title}</h3><div class="plot"><div class="axis" aria-hidden="true">${Array.from({ length: lines + 1 }, (_, i) => `<span style="--y:${i / lines}">${count(i * step)}</span>`).join('')}</div>
+    <div class="cols">${bars.map((b, i) => `<button type="button" class="col${i * 2 >= bars.length ? ' end' : ''}" aria-label="${long(b.at)} : ${many(b[key], unit)}"><i style="--n:${b[key] / top}"></i><small aria-hidden="true">${(bars.length - 1 - i) % every ? '' : short(b.at)}</small><span class="tip" aria-hidden="true"><b>${many(b[key], unit)}</b> ${long(b.at)}</span></button>`).join('')}</div></div></section>`;
+}
 const tome = (b) => (b.series ? `${b.series}${b.volume != null ? `, tome ${decimal(b.volume)}` : ''}` : '');
 const by = (status) => [...books.values()].filter((b) => b.status === status);
 const empty = (title, hint) => `<div class="empty"><h2>${title}</h2><p>${hint}</p>${books.size ? '' : '<p>Tu viens de StoryGraph ? Importe tes livres depuis Compte.</p>'}</div>`;
@@ -685,6 +722,11 @@ document.addEventListener('change', (e) => {
     if (titles?.q === $('#q').value.trim()) (titles = null), searchTitles();
     return void $('#lang')?.focus();
   }
+  if (el.id === 'stat-year') {
+    statYear = +el.value;
+    redraw();
+    return void $('#stat-year').focus();
+  }
   if (el.id === 'file' && el.files[0]) return void preview(el.files[0]);
   if (!$('#book').contains(el) || !books.has(id)) return;
   const { value } = el;
@@ -749,6 +791,7 @@ document.addEventListener('click', (e) => {
     localStorage.setItem('closed', JSON.stringify([...closed]));
   } catch {}
 });
+document.addEventListener('toggle', (e) => e.target.id === 'stat-table' && e.target.isConnected && (statTable = e.target.open), true);
 $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));

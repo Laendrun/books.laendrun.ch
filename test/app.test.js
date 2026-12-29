@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, seriesNames, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
+import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
 
 const secret = (c) => c.repeat(64);
 function app(extra) {
@@ -329,4 +329,36 @@ test('spine and title colours', () => {
     assert.deepEqual([mk('#C8102E'), mk(''), mk(undefined)], ['#c8102e', '', '']);
     for (const bad of ['red', '#fff', '#12345g', '#fff;x:']) assert.throws(() => mk(bad), /couleur/i);
   }
+});
+
+test('statistics', () => {
+  const book = (title, authors, pages, ...reads) => newBook({ title, authors, pages, status: 'read', reads: reads.map(([start, end]) => ({ start, end, log: [] })) }, '2026-01-01');
+  const books = [
+    book('a', 'Jo Nesbø', 400, ['2026-03-01', '2026-03-10'], [null, '2024-12-31']), // read twice
+    book('b', 'Émile Zola, Jo Nesbø', null, ['2026-03-31', '2026-03-31']), // no page count
+    book('c', 'emile zola', 300), // no finish date
+    { ...book('d', 'Personne', 100, ['2026-04-01', null]), status: 'reading' },
+  ];
+  const y = readingStats(books, 2026, 2026);
+  assert.equal(y.bars.length, 12);
+  assert.deepEqual(y.bars[2], { at: 3, books: 2, pages: 400 });
+  assert.deepEqual([y.books, y.pages, y.noPages, y.undated, y.days, y.timed], [2, 400, 1, 1, 5.5, 2]); // 10 days and 1 day
+  assert.deepEqual(y.authors, [{ name: 'Jo Nesbø', books: 2 }, { name: 'Émile Zola', books: 1 }]);
+  const all = readingStats(books, null, 2026);
+  assert.deepEqual(all.years, [2026, 2024]);
+  assert.deepEqual(all.bars.map((b) => [b.at, b.books, b.pages]), [[2024, 1, 400], [2025, 0, 0], [2026, 2, 400]]);
+  assert.deepEqual(all.authors.map((a) => a.books), [2, 2]); // a book read twice counts once, and one without a date counts
+  assert.deepEqual(readingStats([], null, 2026), { years: [], bars: [{ at: 2026, books: 0, pages: 0 }], books: 0, pages: 0, noPages: 0, undated: 0, days: null, timed: 0, authors: [] });
+});
+
+test('streak', () => {
+  const log = (...days) => days.map((d) => ({ d, p: 10, of: 100 }));
+  const books = [
+    newBook({ title: 'a', reads: [{ start: null, end: '2026-03-02', log: log('2026-02-28', '2026-03-01') }] }, '2026-01-01'),
+    newBook({ title: 'b', reads: [{ start: null, end: null, log: [...log('2026-03-01', '2026-03-28', '2026-03-29'), { d: '2026-03-30', p: 0, of: 100 }] }] }, '2026-01-01'),
+  ];
+  assert.deepEqual(readingStreak(books, '2026-03-29'), { current: 2, longest: 3, today: true });
+  assert.deepEqual(readingStreak(books, '2026-03-30'), { current: 2, longest: 3, today: false }); // the day isn't over
+  assert.deepEqual(readingStreak(books, '2026-03-31'), { current: 0, longest: 3, today: false });
+  assert.deepEqual(readingStreak([], '2026-03-31'), { current: 0, longest: 0, today: false });
 });
