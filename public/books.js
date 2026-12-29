@@ -185,6 +185,49 @@ export const inSeries = (books, name) => books.filter((b) => b.series && sameSer
 // The names of all series, once each, in alphabetical order.
 export const seriesNames = (books) => [...new Map(books.filter((b) => b.series).map((b) => [sameSeries(b.series), b.series])).values()].sort((a, b) => a.localeCompare(b, 'fr'));
 
+// Days in a row with reading: a day counts if progress was saved on it, or a book finished.
+// The current streak lasts until a whole day has passed without reading, so yesterday is enough.
+export function readingStreak(books, today) {
+  const nums = books.flatMap((b) => b.reads.flatMap((r) => [...r.log.filter((e) => e.p > 0).map((e) => e.d), ...(r.end ? [r.end] : [])]))
+    .filter((d) => d <= today).map((d) => Date.parse(d) / 86400000);
+  const now = Date.parse(today) / 86400000, days = [...new Set(nums)].sort((a, b) => a - b);
+  let run = 0, longest = 0;
+  days.forEach((d, i) => (longest = Math.max(longest, (run = d - 1 === days[i - 1] ? run + 1 : 1))));
+  return { current: now - days.at(-1) <= 1 ? run : 0, longest, today: days.at(-1) === now };
+}
+
+// What the statistics page shows for one year, or for all years if `year` is null.
+// A book counts on the day it was finished, with all its pages, as on the shelves. Read twice, it counts twice.
+export function readingStats(books, year, thisYear) {
+  const done = books.flatMap((book) => book.reads.filter((r) => r.end).map((read) => ({ book, read })));
+  const yearOf = (x) => +x.read.end.slice(0, 4);
+  const years = [...new Set(done.map(yearOf))].sort((a, b) => b - a);
+  const items = year ? done.filter((x) => yearOf(x) === year) : done;
+  // One bar for each month of the year, or for each year from the first one to now. Empty ones stay visible.
+  const first = Math.min(thisYear, ...years), last = Math.max(thisYear, ...years);
+  const bars = Array.from({ length: year ? 12 : last - first + 1 }, (_, i) => ({ at: year ? i + 1 : first + i, books: 0, pages: 0 }));
+  for (const x of items) {
+    const bar = bars[year ? +x.read.end.slice(5, 7) - 1 : yearOf(x) - first];
+    bar.books++;
+    bar.pages += x.book.pages ?? 0;
+  }
+  // The first and the last day both count, so a book read in one day took 1 day.
+  const times = items.filter((x) => x.read.start).map((x) => (Date.parse(x.read.end) - Date.parse(x.read.start)) / 86400000 + 1);
+  const undated = books.filter((b) => b.status === 'read' && !b.reads.some((r) => r.end));
+  // Here a book counts once, however often it was read.
+  const authors = new Map();
+  for (const b of new Set([...items.map((x) => x.book), ...(year ? [] : undated)])) {
+    const names = new Map(b.authors.split(/[,;]/).map((n) => n.trim()).filter(Boolean).map((n) => [n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), n]));
+    for (const [key, name] of names) authors.set(key, { name: authors.get(key)?.name ?? name, books: (authors.get(key)?.books ?? 0) + 1 });
+  }
+  return {
+    years, bars, books: items.length, pages: bars.reduce((n, b) => n + b.pages, 0),
+    noPages: new Set(items.filter((x) => !x.book.pages).map((x) => x.book)).size, undated: undated.length,
+    days: times.length ? times.reduce((a, b) => a + b, 0) / times.length : null, timed: times.length,
+    authors: [...authors.values()].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name, 'fr')),
+  };
+}
+
 export function parseCsv(input) {
   const s = input.replace(/^\ufeff/, '');
   const rows = [];
