@@ -1,4 +1,4 @@
-import { LANGS, inLang, parseIsbn } from '../public/books.js';
+import { LANGS, fold, inLang, parseIsbn } from '../public/books.js';
 
 // Finds books by ISBN. Open Library first; Google Books for the rest, if there is a key for it.
 // lookupBnf() is only for the nightly job, because the BnF can take 10 to 25 seconds to answer.
@@ -114,7 +114,6 @@ const firstIsbn = (list) => {
   const good = (list ?? []).map(parseIsbn).filter(Boolean);
   return good.find((i) => i.startsWith('9782')) ?? good[0] ?? '';
 };
-const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 export function pickBest(text, books, most = 15) {
   const wanted = fold(text), words = wanted.split(' ');

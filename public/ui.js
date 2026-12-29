@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -26,6 +26,7 @@ try {
 } catch {}
 let statYear = null; // the year chosen on the statistics page, 0 for all years, or null for the latest one
 let statTable = false; // whether its table is open
+let shared = null; // the books that people here already entered, for the text in the search box: { q, lang, books }, without `books` while waiting
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -268,15 +269,24 @@ function redraw() {
 
 // ---------- Search and adding ----------
 
+// One list of books to add, from the shared library or from the catalogues.
+const offers = (list) => {
+  const have = new Set([...books.values()].map((b) => b.isbn));
+  return `<ul class="cards">${list.map((b) => `<li class="card" data-isbn="${esc(b.isbn)}">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${esc(b.isbn)}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
+};
+const sharedBooks = (q) => (shared?.q === q && shared.books) || [];
+
 // The books found by title in the online catalogues, or the button that starts that search.
 const languages = () => `<label class="lang">Langue <select id="lang">${[...Object.entries(LANGS).map(([k, [name]]) => [k, name]), ['', 'Toutes']].map(([k, name]) => `<option value="${k}"${k === lang ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 function others(q) {
   if (titles?.q !== q) return q.length < 3 ? '<p>Tape au moins 3 lettres.</p>' : `<div class="acts">${languages()}<button class="main" data-titles>Chercher « ${esc(q)} » dans les catalogues</button></div>`;
   if (titles.state === 'wait') return `${languages()}<p>Recherche dans les catalogues…</p>`;
   if (titles.state === 'error') return `<h2>La recherche n’a pas fonctionné</h2>${languages()}<p>${esc(titles.message)}</p>`;
-  if (!titles.books.length) return `<h2>Aucun livre trouvé dans les catalogues</h2>${languages()}<p>Essaie avec moins de mots, avec le nom de l’auteur, avec l’ISBN${lang ? ', ou dans toutes les langues' : ''}.</p>`;
-  const have = new Set([...books.values()].map((b) => b.isbn));
-  return `<h2>Dans les catalogues</h2>${languages()}<ul class="cards">${titles.books.map((b, i) => `<li class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${i}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
+  const here = new Set(sharedBooks(q).map((b) => b.isbn));
+  const list = titles.books.filter((b) => !here.has(b.isbn));
+  if (!list.length && here.size) return `<h2>Rien de plus dans les catalogues</h2>${languages()}`;
+  if (!list.length) return `<h2>Aucun livre trouvé dans les catalogues</h2>${languages()}<p>Essaie avec moins de mots, avec le nom de l’auteur, avec l’ISBN${lang ? ', ou dans toutes les langues' : ''}.</p>`;
+  return `<h2>Dans les catalogues</h2>${languages()}${offers(list)}`;
 }
 
 async function searchTitles() {
@@ -295,8 +305,8 @@ async function searchTitles() {
 function results() {
   const q = $('#q').value.trim();
   const isbn = parseIsbn(q);
-  const words = q.toLowerCase().split(/\s+/);
-  const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words.every((w) => `${b.title} ${b.authors} ${b.isbn} ${b.series ?? ''}`.toLowerCase().includes(w))));
+  const words = fold(q).split(' ');
+  const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words[0] && words.every((w) => fold(`${b.title} ${b.authors} ${b.isbn} ${b.series ?? ''}`).includes(w))));
   const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}</p></div></li>`).join('');
   let html = '';
   if (own) html = `<h2>${isbn ? 'Tu as déjà ce livre' : 'Dans tes livres'}</h2><ul class="cards">${own}</ul>`;
@@ -309,16 +319,36 @@ function results() {
     if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Ajoute-le avec son ISBN seul, et la Bibliothèque nationale de France sera consultée la nuit prochaine pour le compléter. Tu peux aussi l’ajouter à la main.</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}">${v}</button>`).join('')}</div>`;
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
   } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
-  if (!isbn && !/^[\d\s-]{9,}[\dx]?$/i.test(q)) html += others(q);
+  if (!isbn && !/^[\d\s-]{9,}[\dx]?$/i.test(q)) {
+    if (sharedBooks(q).length) html += `<h2>Dans la bibliothèque partagée</h2>${offers(shared.books)}`;
+    html += others(q);
+  }
   if (!own && found?.state !== 'wait' && !(found?.state === 'ok' && isbn) && (isbn || titles?.q !== q || titles.state !== 'wait')) html += '<div class="acts"><button data-manual>Ajouter un livre à la main</button></div>';
   return `<div class="found">${html}</div>`;
+}
+
+// Looks in the shared library while someone types. It answers fast, because no catalogue outside is asked.
+async function searchShared(q) {
+  if (q.length < 3 || (shared?.q === q && shared.lang === lang)) return;
+  const mine = (shared = { q, lang });
+  try {
+    const { books: list } = await api(`known?q=${encodeURIComponent(q)}&lang=${lang}`);
+    // Books that this person has are under "Dans tes livres". One added from this list later stays in it.
+    const have = new Set([...books.values()].map((b) => b.isbn));
+    mine.books = list.filter((b) => !have.has(b.isbn));
+  } catch {
+    if (shared === mine) shared = null; // the catalogues can still be searched, and typing tries again
+  }
+  await press; // see inTurn()
+  if (shared === mine && mine.books.length) redraw();
 }
 
 let typing;
 async function search() {
   redraw();
-  const isbn = parseIsbn($('#q').value);
+  const q = $('#q').value.trim(), isbn = parseIsbn(q);
   clearTimeout(typing);
+  if (!isbn && !/^[\d\s-]+$/.test(q)) return void (typing = setTimeout(searchShared, 200, q));
   if (!isbn || found?.isbn === isbn || [...books.values()].some((b) => b.isbn === isbn)) return;
   typing = setTimeout(async () => {
     const mine = (found = { isbn, state: 'wait' });
@@ -382,12 +412,20 @@ async function scan() {
 $('#camera').addEventListener('close', () => (document.body.append($('#toast')), $('#camera .box').replaceChildren()));
 document.addEventListener('visibilitychange', () => document.hidden && $('#camera').open && $('#camera').close());
 
+// A search by title or author stays after adding a book, so that several can be added. One by ISBN is done.
+const keepSearch = () => $('#q').value.trim() && !parseIsbn($('#q').value);
+
 async function add(book, status) {
+  // The new book also appears above, under "Dans tes livres". Scrolling by as much keeps the list in place.
+  const card = () => $(`.found [data-isbn="${book.isbn}"]`)?.getBoundingClientRect().top;
+  const top = card();
   const b = withStatus(book, status, today());
   if (!(await save(b, status === 'read' ? `Ajouté à ${today().slice(0, 4)}. Change la date si tu l’as lu avant.` : `Ajouté dans « ${STATUSES[status]} »`))) return;
-  $('#q').value = '';
-  found = titles = null;
+  if (top !== undefined && card() !== undefined) scrollBy({ top: card() - top, behavior: 'instant' });
   if (status === 'read') show(b.id);
+  if (keepSearch()) return;
+  $('#q').value = '';
+  found = null;
   if (view() === status) redraw();
   else location.hash = status;
 }
@@ -580,6 +618,7 @@ function gate(mode = 'login') {
 }
 
 async function enter(name) {
+  found = titles = shared = null;
   await load();
   me = name;
   redraw();
@@ -618,7 +657,11 @@ document.addEventListener('submit', async (e) => {
       b.rev = old.rev;
       // What was typed or emptied here stays as it is: the nightly job leaves these fields alone.
       b.manual = FACTS.filter((k) => old.manual?.includes(k) || (b[k] ?? '') !== (old[k] ?? ''));
-      if (await save(b, old.rev ? 'Modifications enregistrées' : 'Ajouté dans « À lire »')) if (!old.rev) $('#book').close(), ($('#q').value = ''), (found = null), (location.hash = 'toread'), redraw();
+      if (await save(b, old.rev ? 'Modifications enregistrées' : 'Ajouté dans « À lire »')) if (!old.rev) {
+        $('#book').close();
+        if (!keepSearch()) ($('#q').value = ''), (found = null), (location.hash = 'toread');
+        redraw();
+      }
     });
   }
   if (form.dataset.gate) {
@@ -671,7 +714,7 @@ document.addEventListener('click', async (e) => {
   else if (s.status) {
     if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
   } else if ('titles' in s) await searchTitles();
-  else if (s.pick) await add(newBook(titles.books[s.pick], today()), s.add);
+  else if (s.pick) await add(newBook([...sharedBooks($('#q').value.trim()), ...(titles?.books ?? [])].find((b) => b.isbn === s.pick), today()), s.add);
   else if (s.add) await add(found.book ?? newBook({ isbn: found.isbn, title: placeholder(found.isbn) }, today()), s.add);
   else if ('manual' in s) manual();
   else if ('remove' in s) await inTurn(() => remove(id));
@@ -719,7 +762,9 @@ document.addEventListener('change', (e) => {
     try {
       localStorage.setItem('lang', lang);
     } catch {}
+    searchShared($('#q').value.trim());
     if (titles?.q === $('#q').value.trim()) (titles = null), searchTitles();
+    else redraw();
     return void $('#lang')?.focus();
   }
   if (el.id === 'stat-year') {
@@ -796,7 +841,10 @@ $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
 $('#settings').addEventListener('close', () => document.body.append($('#toast')));
-addEventListener('hashchange', () => (($('#q').value = ''), redraw(), scrollTo(0, 0)));
+const leaveSearch = () => (($('#q').value = ''), redraw(), scrollTo(0, 0));
+addEventListener('hashchange', leaveSearch);
+// The page that is already open sends no hashchange, but its link must close the search too.
+$('nav').addEventListener('click', (e) => e.target.closest('a')?.hash === (location.hash || '#read') && leaveSearch());
 
 // Hovering over a book, or reaching it with the keyboard, shows a small card.
 function peek(el) {

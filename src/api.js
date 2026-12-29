@@ -1,6 +1,6 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
 import { FACTS, LANGS, cleanBook, inLang, parseIsbn } from '../public/books.js';
-import { findKnown, known, learn, share } from './catalog.js';
+import { MOST_KNOWN, findKnown, known, learn, share } from './catalog.js';
 import { pickBest } from './lookup.js';
 
 const MAX_BOOKS = 5000; // for each account
@@ -220,14 +220,16 @@ async function route(request, ctx) {
     return json({ found });
   }
 
-  if (call === 'GET search') {
+  // `known` answers at once with the books that people here entered. `search` also asks the catalogues outside.
+  if (call === 'GET known' || call === 'GET search') {
     const text = (url.searchParams.get('q') ?? '').trim().replace(/\s+/g, ' ');
     if (text.length < 3 || text.length > 150) fail(400, 'Tape au moins 3 caractères.');
     const lang = url.searchParams.get('lang') ?? '';
     if (lang && !Object.hasOwn(LANGS, lang)) fail(400, 'Cette langue n’est pas proposée.');
-    await limit('lookup', user.id);
+    if (call === 'GET search') await limit('lookup', user.id);
     // What people here entered comes first, and corrects what the catalogues say about the same ISBN.
-    const own = (await findKnown(db, text)).filter((b) => inLang(lang, b.isbn));
+    const own = pickBest(text, (await findKnown(db, text)).filter((b) => inLang(lang, b.isbn)), MOST_KNOWN);
+    if (call === 'GET known') return json({ books: own });
     let news = [];
     try {
       news = await ctx.search(text, lang);
@@ -235,7 +237,9 @@ async function route(request, ctx) {
       if (!own.length) throw err;
     }
     const table = await known(db, news.map((b) => b.isbn));
-    return json({ books: pickBest(text, [...own, ...news.map((b) => ({ ...b, ...Object.fromEntries(FACTS.filter((k) => table[b.isbn]?.[k]).map((k) => [k, table[b.isbn][k]])) }))]) });
+    const mine = new Set(own.map((b) => b.isbn));
+    const others = pickBest(text, news.filter((b) => !mine.has(b.isbn)).map((b) => ({ ...b, ...Object.fromEntries(FACTS.filter((k) => table[b.isbn]?.[k]).map((k) => [k, table[b.isbn][k]])) })));
+    return json({ books: [...own, ...others] });
   }
 
   fail(404, 'Il n’y a rien ici.');

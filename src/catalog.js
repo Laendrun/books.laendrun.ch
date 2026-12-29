@@ -1,7 +1,8 @@
 // The shared table with what is known about each ISBN, and the nightly job that completes the books.
-import { FACTS, cleanBook, fillMissing, isPlaceholder } from '../public/books.js';
+import { FACTS, cleanBook, fillMissing, fold, isPlaceholder } from '../public/books.js';
 
 const BATCH = 10; // ISBNs looked up in one run, because a free Worker gets 10 ms of computing time
+export const MOST_KNOWN = 60; // books from the table in one search
 const AGAIN_AFTER = 7; // days before searching again for a book that is still incomplete
 
 export async function known(db, isbns) {
@@ -9,14 +10,25 @@ export async function known(db, isbns) {
   return Object.fromEntries(results.map((r) => [r.isbn, r]));
 }
 
+// SQLite's lower() only knows the letters a to z, so accents are taken off one letter at a time. This is
+// done in steps, because one very deep expression could go over a limit of D1.
+const LETTERS = [...'àáâãäåçèéêëìíîïñòóôõöøùúûüýÿčřšžńśłÀÁÂÄÅÇÈÉÊËÎÏÑÓÔÖØÚÜČŘŠŽŚŁœæŒÆ'];
+const STEP = 10;
+let folded = "SELECT *, title || ' ' || authors AS words FROM catalogue WHERE title <> ''";
+for (let i = 0; i < LETTERS.length; i += STEP) {
+  const words = LETTERS.slice(i, i + STEP).reduce((sql, l) => `replace(${sql}, '${l}', '${fold(l)}')`, 'words');
+  folded = `SELECT isbn, title, authors, pages, published, cover, ${words} AS words FROM (${folded})`;
+}
+
 // Books in the table with all these words in their title or author.
 export async function findKnown(db, text) {
-  const words = text.split(/\s+/).filter(Boolean).slice(0, 8);
+  const wanted = fold(text).split(' ').filter(Boolean).slice(0, 8);
+  if (!wanted.length) return [];
   const { results } = await db.prepare(
-    `SELECT * FROM catalogue c WHERE title <> '' AND NOT EXISTS (
-       SELECT 1 FROM json_each(?) w WHERE instr(lower(c.title || ' ' || c.authors), lower(w.value)) = 0) LIMIT 60`,
-  ).bind(JSON.stringify(words)).all();
-  return results.map(({ checked, ...b }) => b);
+    `SELECT isbn, title, authors, pages, published, cover FROM (${folded}) c
+     WHERE NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE instr(lower(c.words), w.value) = 0) LIMIT ${MOST_KNOWN}`,
+  ).bind(JSON.stringify(wanted)).all();
+  return results;
 }
 
 // Adds facts: [{ isbn, title, authors, pages, published, cover, manual }]. They fill gaps, and only the
