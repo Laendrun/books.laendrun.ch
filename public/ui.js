@@ -1,5 +1,5 @@
 import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from './books.js';
-import { REWARDS, decorate, earned, rewardIcon } from './decor.js';
+import { REWARDS, calls, catDrawing, decorate, earned, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -169,8 +169,9 @@ function cover(b) {
 document.addEventListener('error', (e) => e.target.matches?.('.cover img') && e.target.remove(), true);
 document.addEventListener('load', (e) => e.target.matches?.('.cover img') && e.target.naturalWidth < 10 && e.target.remove(), true);
 
-const PLANT = '<li class="plant" aria-hidden="true"><svg viewBox="0 0 58 104"><g fill="none" stroke="#3f8f4f" stroke-width="9" stroke-linecap="round"><path d="M29 70C28 46 27 30 30 8"/><path d="M27 70C22 50 16 40 8 30"/><path d="M31 70c5-20 11-30 19-38" stroke="#5fb368"/><path d="M29 72c-6-10-13-14-22-16" stroke="#5fb368"/></g><path fill="#f6efe2" d="M10 66h38l-5 38H15z"/><path fill="#0002" d="M36 66h12l-5 38h-9z"/></svg></li>';
-const bookcase = (inside, seed, got = []) => `<div class="case">${decorate(seed + Math.floor(Date.parse(today()) / 86400000), got)}<ul>${inside}${PLANT}</ul></div>`;
+// Cats that walked to another place since the page was opened: the year of a shelf → { top, beside }.
+const moved = new Map();
+const bookcase = (inside, year, got = []) => `<div class="case" data-year="${year}">${decorate(year + Math.floor(Date.parse(today()) / 86400000), got, seasonOf(today()), moved.get(year))}<ul>${inside}${plant(seasonOf(today()))}</ul></div>`;
 const spines = (items) => items.map((x) => spine(x.book, x.read)).join('');
 const feats = () => yearFeats([...books.values()], new Date().getFullYear(), today());
 // Every decoration earned, on all shelves.
@@ -179,6 +180,7 @@ const rewards = () => feats().flatMap((f) => earned(f).map((r) => ({ ...r, year:
 // The plant stands beside the last book. If it would need a shelf of its own, it is left out.
 // A cat with no room beside the bookcase, as on phones, goes next to the plant, or is left out too.
 function tidy() {
+  document.documentElement.dataset.season = seasonOf(today());
   for (const p of document.querySelectorAll('.plant')) {
     p.classList.remove('off');
     p.classList.toggle('off', p.offsetTop > p.previousElementSibling.offsetTop + 20);
@@ -193,6 +195,40 @@ function tidy() {
   }
 }
 addEventListener('resize', tidy);
+
+// Stroking a cat makes it purr. Now and then it rolls over instead, or changes places with another cat.
+function pet(el) {
+  const strokes = (el.strokes = (el.strokes ?? 0) + 1), top = el.dataset.pet === 'top';
+  const other = strokes % 3 === 0 && swap(el);
+  const mood = strokes % 3 === 2 && top ? 'roll' : 'purr';
+  if (other) return;
+  clearTimeout(el.timer);
+  el.innerHTML = `${catDrawing(el.dataset, mood)}<span class="purr" role="status">${mood === 'roll' ? 'Miaou !' : 'Ronron…'}</span>${'<i class="heart" aria-hidden="true">♥</i>'.repeat(3)}`;
+  navigator.vibrate?.([25, 50, 25, 50, 25]);
+  el.timer = setTimeout(() => (el.innerHTML = catDrawing(el.dataset)), 2200);
+}
+// Lets two cats of different shelves change places, if one bookcase doesn't end up with the same cat twice.
+function swap(el) {
+  const home = (x) => x.closest('.case');
+  const mates = (x) => [...home(x).querySelectorAll('.pet')].filter((y) => y !== x && y.offsetWidth).map((y) => y.dataset.coat);
+  const a = el.dataset.coat, others = [...document.querySelectorAll('.pet')].filter((x) => home(x) !== home(el) && x.offsetWidth && x.dataset.coat !== a && !mates(x).includes(a) && !mates(el).includes(x.dataset.coat));
+  if (!others.length) return false;
+  // The nearest one, so that both are likely to be on the screen.
+  const y = (x) => x.getBoundingClientRect().top, to = others.sort((p, q) => Math.abs(y(p) - y(el)) - Math.abs(y(q) - y(el)))[0], b = to.dataset.coat;
+  for (const [x, coat] of [[el, b], [to, a]]) {
+    const year = +home(x).dataset.year;
+    moved.set(year, { ...moved.get(year), [x.dataset.pet]: coat });
+    clearTimeout(x.timer);
+    x.strokes = 0;
+    x.dataset.coat = coat;
+    x.setAttribute('aria-label', `Caresser ${calls(coat)}`);
+    x.innerHTML = catDrawing(x.dataset);
+    x.classList.remove('arrives');
+    void x.offsetWidth; // starts the animation again
+    x.classList.add('arrives');
+  }
+  return true;
+}
 
 const dates = (r) => (r?.end ? (r.start ? `Du ${nice(r.start)} au ${nice(r.end)}` : `Terminé le ${nice(r.end)}`) : r?.start ? `Commencé le ${nice(r.start)}` : '');
 const place = (b) => {
@@ -739,6 +775,7 @@ document.addEventListener('click', async (e) => {
   else if (el.id === 'scan') await scan();
   else if ('close' in s) el.closest('dialog').close();
   else if (s.open) show(s.open);
+  else if (s.pet) pet(el);
   else if (s.rewards) showRewards(+s.rewards);
   else if (s.mode) gate(s.mode);
   else if (s.status) {

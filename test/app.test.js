@@ -7,7 +7,7 @@ import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
 import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
-import { decorate, earned } from '../public/decor.js';
+import { decorate, earned, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
 function app(extra) {
@@ -401,6 +401,15 @@ test('decorations', () => {
   assert.deepEqual(feats.map((f) => earned(f).map((r) => r.id).join(' ')), ['scarf candle flags', '', '']);
   assert.deepEqual(yearFeats([], 2026, '2026-03-01'), [{ year: 2026, books: 0, pages: 0, month: 0, streak: 0 }]);
   // Every pair of day and year gives two different cats, and only the best garland hangs.
-  for (let seed = 0; seed < 40; seed++) assert.equal(new Set(decorate(seed, []).match(/black|gray|cream/g)).size, 2);
-  assert.match(decorate(1, ['flags', 'lights', 'stars']), /garland stars/);
+  for (let seed = 0; seed < 40; seed++) assert.equal(new Set(decorate(seed, [], 'winter').match(/data-coat="\w+/g)).size, 2);
+  assert.match(decorate(1, ['flags', 'lights', 'stars'], 'winter'), /garland stars/);
+});
+
+test('seasons and cats that moved', () => {
+  const on = (...days) => days.map((d) => seasonOf(`2027-${d}`)).join(' ');
+  assert.equal(on('01-01', '01-06', '01-07', '02-28', '03-01', '06-01', '09-01', '10-31', '11-01', '12-01', '12-31'), 'christmas christmas winter winter spring summer autumn halloween autumn christmas christmas');
+  assert.match(decorate(1, [], 'christmas', { top: 'cream' }), /data-pet="top"[^>]* data-coat="cream"/);
+  // A crown was earned, so it stays on when the season has a hat.
+  assert.doesNotMatch(decorate(1, ['crown'], 'halloween').split('class="beside"')[0], /#4b2a6b/);
+  assert.match(decorate(1, [], 'halloween').split('class="beside"')[0], /#4b2a6b/);
 });
