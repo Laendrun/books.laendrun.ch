@@ -135,7 +135,9 @@ function toast(message, undo) {
 // ---------- Drawing books ----------
 
 const COLOURS = [['#1f3fbf', '#fff'], ['#c8102e', '#fff'], ['#f2c230', '#2a1020'], ['#0f6b5c', '#fff'], ['#f6efe2', '#2a1020'], ['#3a1a2e', '#f3a797'], ['#e8622c', '#2a1020'], ['#7b2d8b', '#fff'], ['#8ec5d6', '#2a1020'], ['#c9bd8f', '#2a1020'], ['#ef8fa8', '#2a1020']];
-const COLOUR_NAMES = ['Bleu', 'Rouge', 'Jaune', 'Vert', 'Crème', 'Prune', 'Orange', 'Violet', 'Bleu clair', 'Sable', 'Rose'];
+// The colours offered for a book: [colour, name].
+const SPINES = [...COLOURS.map(([c], i) => [c, ['Bleu', 'Rouge', 'Jaune', 'Vert', 'Crème', 'Prune', 'Orange', 'Violet', 'Bleu clair', 'Sable', 'Rose'][i]]), ['#17161a', 'Noir'], ['#3d3c42', 'Gris foncé']];
+const INKS = [['#ffffff', 'Blanc'], ['#17161a', 'Noir'], ['#ff4b4b', 'Rouge'], ['#ff8a3d', 'Orange'], ['#ffd23f', 'Jaune'], ['#5fd068', 'Vert'], ['#45d0c8', 'Turquoise'], ['#5aa9ff', 'Bleu'], ['#b78bff', 'Violet'], ['#ff8fc0', 'Rose'], ['#c9a44c', 'Doré'], ['#b9b9c0', 'Gris clair']];
 // Black or white text, whichever is easier to read on this colour.
 function textOn(colour) {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(colour.slice(i, i + 2), 16) / 255) ** 2.2);
@@ -147,7 +149,7 @@ function look(b) {
   for (const c of b.title + b.authors) h = Math.imul(h ^ c.charCodeAt(), 16777619) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
   const [c, t] = b.colour ? COLOURS.find((x) => x[0] === b.colour) ?? [b.colour, textOn(b.colour)] : COLOURS[h % COLOURS.length];
-  return { c, t, font: (h >>> 8) % 3, band: (h >>> 12) % 4, height: Math.max(148 + ((h >>> 16) % 48), Math.min(200, 44 + b.title.length * 8)), width: Math.round(Math.min(62, Math.max(26, (b.pages ?? 280) / 11))) };
+  return { c, t: b.ink || t, font: (h >>> 8) % 3, band: (h >>> 12) % 4, height: Math.max(148 + ((h >>> 16) % 48), Math.min(200, 44 + b.title.length * 8)), width: Math.round(Math.min(62, Math.max(26, (b.pages ?? 280) / 11))) };
 }
 function spine(b, read) {
   const l = look(b);
@@ -389,11 +391,15 @@ function details(b) {
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack"><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
     <datalist id="all-series">${seriesNames([...books.values()]).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>${siblings(b)}</section>
-  <section class="stack"><h3>Couleur sur l’étagère</h3><div class="paint"><div inert>${bookcase([{ book: b }], '')}</div><div class="acts">${COLOURS.map(([c], i) => `<button class="dab" data-colour="${c}" style="--c:${c}" aria-label="${COLOUR_NAMES[i]}" title="${COLOUR_NAMES[i]}" aria-pressed="${b.colour === c}"></button>`).join('')}
-    <label class="own">Autre couleur<input type="color" id="colour" value="${look(b).c}"></label>${b.colour ? '<button data-colour="">Couleur automatique</button>' : ''}</div></div></section>
+  <section class="stack"><h3>Couleurs sur l’étagère</h3><div class="paint"><div inert>${bookcase([{ book: b }], '')}</div><div class="stack">${palette(b, 'colour', 'Dos', SPINES)}${palette(b, 'ink', 'Titre', INKS)}</div></div></section>
   <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
   if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
 }
+
+// The buttons for one of a book's two colours: 'colour' for the spine, 'ink' for the title.
+const palette = (b, which, label, list) => `<div role="group" aria-label="Couleur : ${label}"><h4>${label}</h4><div class="acts">${list.map(([c, name]) => `<button class="dab" data-paint="${which}" data-value="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${b[which] === c}"></button>`).join('')}
+    <label class="own">Autre<input type="color" id="${which}" value="${b[which] || (which === 'ink' ? longHex(look(b).t) : look(b).c)}"></label>${b[which] ? `<button data-paint="${which}" data-value="">Automatique</button>` : ''}</div></div>`;
+const longHex = (c) => (c.length === 4 ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c); // a colour field needs six digits
 
 // The other books of the same series, in order.
 function siblings(b) {
@@ -634,7 +640,7 @@ document.addEventListener('click', async (e) => {
   else if ('remove' in s) await inTurn(() => remove(id));
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
   else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
-  else if ('colour' in s) await edit(id, (b) => void (b.colour = s.colour), 'Couleur enregistrée');
+  else if (s.paint) await edit(id, (b) => void (b[s.paint] = s.value), 'Couleur enregistrée');
   else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
   else if ('install' in s) {
     const e = installer;
@@ -684,7 +690,7 @@ document.addEventListener('change', (e) => {
   const { value } = el;
   if (el.id === 'rating') edit(id, (b) => void (b.rating = value ? +value : null));
   if (el.id === 'notes') edit(id, (b) => void (b.notes = value));
-  if (el.id === 'colour') edit(id, (b) => void (b.colour = value), 'Couleur enregistrée');
+  if (el.id === 'colour' || el.id === 'ink') edit(id, (b) => void (b[el.id] = value), 'Couleur enregistrée');
   if (el.id === 'series') {
     const name = value.trim();
     // An existing name typed with other capitals stays one series.
