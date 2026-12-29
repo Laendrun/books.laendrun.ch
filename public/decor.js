@@ -2,22 +2,30 @@
 
 // ---------- Cats ----------
 
-// The three cats of the house: [fur, shade, muzzle and paws, eyes, name of the class]
-const COATS = [['#2c2832', '#48424f', '#48424f', '#ffd23f', 'black'], ['#878e9c', '#666d7c', '#c3c8d2', '#b9dd5a', 'gray'], ['#fff3df', '#e6cba6', '#fffdf8', '#4a90d0', 'cream']];
+// The three cats of the house. `marks` are the stripes on the body, `bands` the ones on the legs, `rings` the ones on the
+// tail, `mask` the darker face of the cream cat and `blaze` the light stripe on its forehead. A cat without one has no such line.
+const COATS = [
+  { name: 'black', fur: '#2b272d', light: '#38333b', paw: '#3a353d', tail: '#2b272d', tip: '#2b272d', ear: '#2b272d', inner: '#6b4f52', brow: '#403a43', nose: '#7a6468', ink: '#a79da6', eye: '#d6de7c' },
+  { name: 'gray', fur: '#a3a1a3', light: '#e0cfba', paw: '#cdbfb0', tail: '#a3a1a3', tip: '#4d4a50', ear: '#8d8a8d', inner: '#eab6a8', brow: '#55525a', nose: '#c98878', ink: '#2a1020', eye: '#d9ab3c', marks: '#5a575f', bands: '#6d6a71', rings: '#5a575f' },
+  { name: 'cream', fur: '#f5e9d8', light: '#fffaf1', paw: '#e6d5c3', tail: '#aba19d', tip: '#544c4b', ear: '#8f807a', inner: '#e3b3a0', brow: '#8f807a', nose: '#d98f6a', ink: '#3a2a2a', eye: '#5b9bd5', bands: '#d9c4b0', rings: '#857a77', mask: '#b8aaa3', blaze: '#edcfae' },
+];
 
-const line = (colour, width, d) => `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const line = (colour, width, d, more = '') => (colour ? `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${more}/>` : '');
+const striped = (colour, width, d) => line(colour, width, d, ' style="stroke-linecap:butt;stroke-dasharray:3 5;stroke-dashoffset:-3"');
+const tail = (c, d, tip) => line(c.tail, 9, d) + striped(c.rings, 9, d) + line(c.tip, 9, tip);
+const leg = (c, d, width = 10) => line(c.fur, width, d) + striped(c.bands, width, d);
+const marks = (c, d) => line(c.marks, 4.5, d);
 
 // The head is drawn around 0,0. `worn` lists the clothes that the year has earned.
-function head([fur, shade, light, eye], x, y, { asleep, worn = [], turn = 0 } = {}) {
-  const ink = fur === COATS[0][0] ? '#f6efe2' : '#2a1020';
-  const eyes = asleep ? line(ink, 1.8, 'M-10-1q3.5 3.5 7 0M3-1q3.5 3.5 7 0')
-    : `<g class="eyes" fill="${eye}"><ellipse cx="-6.5" cy="-1" rx="2.7" ry="3.4"/><ellipse cx="6.5" cy="-1" rx="2.7" ry="3.4"/><g fill="#17161a"><ellipse cx="-6.5" cy="-1" rx="1.4" ry="2.7"/><ellipse cx="6.5" cy="-1" rx="1.4" ry="2.7"/></g><g fill="#fff"><circle cx="-5.7" cy="-2.2" r=".8"/><circle cx="7.3" cy="-2.2" r=".8"/></g></g>`;
+function head(c, x, y, { asleep, worn = [], turn = 0 } = {}) {
+  const eyes = asleep ? line(c.ink, 1.8, 'M-10-1q3.5 3.5 7 0M3-1q3.5 3.5 7 0')
+    : `<g class="eyes" fill="${c.eye}"><ellipse cx="-6.5" cy="-1" rx="2.9" ry="3.4"/><ellipse cx="6.5" cy="-1" rx="2.9" ry="3.4"/><g fill="#17161a"><ellipse cx="-6.5" cy="-1" rx="1.4" ry="2.7"/><ellipse cx="6.5" cy="-1" rx="1.4" ry="2.7"/></g><g fill="#fff"><circle cx="-5.7" cy="-2.2" r=".8"/><circle cx="7.3" cy="-2.2" r=".8"/></g></g>`;
   return `<g transform="translate(${x} ${y}) rotate(${turn})">
     ${worn.includes('scarf') ? '<path d="M-12 9Q0 19 12 9l1 6Q0 25-13 15z" fill="#c8102e"/><path d="M5 15l8 13-8 2-5-13z" fill="#a30d26"/>' : ''}
-    <path d="M-16-3l1-17 12 8zM16-3l-1-17-12 8z" fill="${fur}"/><path d="M-13-9l.5-6 5 4zM13-9l-.5-6-5 4z" fill="#ef8fa8"/>
-    <ellipse rx="17" ry="13.5" fill="${fur}"/>${line(shade, 2.4, 'M0-12v5M-5-11v3M5-11v3')}
-    <ellipse cx="0" cy="6" rx="7.5" ry="5.5" fill="${light}"/>${eyes}
-    <path d="M-2 3h4l-2 2.5z" fill="#d8607c"/>${line(ink, 1.2, 'M0 5.5q-1.5 3-4 2M0 5.5q1.5 3 4 2')}
+    <path d="M-16-3l1-17 12 8zM16-3l-1-17-12 8z" fill="${c.ear}"/><path d="M-13-9l.5-6 5 4zM13-9l-.5-6-5 4z" fill="${c.inner}"/>
+    <ellipse rx="17" ry="13.5" fill="${c.fur}"/>${c.mask ? `<path d="M0-9c8-3 15 1 15 8 0 8-7 13.5-15 13.5S-15 7-15-1c0-7 7-11 15-8z" fill="${c.mask}"/>` : ''}${line(c.blaze, 5, 'M0-9V1')}${line(c.brow, 2.4, 'M0-12v5M-5-11v3M5-11v3')}${line(c.marks, 1.8, 'M-16 1l4 .5M-15 5l4-1M16 1l-4 .5M15 5l-4-1')}
+    <ellipse cx="0" cy="6" rx="7.5" ry="5.5" fill="${c.light}"/>${eyes}
+    <path d="M-2 3h4l-2 2.5z" fill="${c.nose}"/>${line(c.ink, 1.2, 'M0 5.5q-1.5 3-4 2M0 5.5q1.5 3 4 2')}
     ${worn.includes('glasses') ? `<g fill="#fff5" stroke="#1f3fbf" stroke-width="1.9"><circle cx="-6.5" cy="-1" r="5.6"/><circle cx="6.5" cy="-1" r="5.6"/><path d="M-1-2q1-1 2 0M-12-2l-4-1M12-2l4-1"/></g>` : ''}
     ${worn.includes('crown') ? '<path d="M-10-11l-2-12 6.5 5L0-26l5.5 8 6.5-5-2 12q-10-3-20 0z" fill="#f2c230"/><path d="M-10-11q10-3 20 0l.5-3.5q-10.5-3-21 0z" fill="#d79a1c"/><circle cy="-17" r="1.9" fill="#c8102e"/>' : ''}</g>`;
 }
@@ -25,29 +33,29 @@ function head([fur, shade, light, eye], x, y, { asleep, worn = [], turn = 0 } = 
 // Cats on top. Their feet are at y=80, and a tail or a paw may hang over the edge.
 const ON_TOP = [
   // asleep
-  (c, worn) => `<g class="tail">${line(c[0], 9, 'M93 73c10 6 12 14 5 25')}${line(c[1], 9, 'M99 95l-1 3')}</g>
-    <path class="breath" d="M14 80C8 54 34 43 60 45c28 1 42 15 40 35z" fill="${c[0]}"/>${line(c[1], 4, 'M62 46v9M73 48l-1 9M84 53l-3 8')}
-    <path d="M42 80q2-8 12-8t12 8z" fill="${c[2]}"/>${head(c, 31, 64, { asleep: true, worn, turn: -6 })}`,
+  (c, worn) => `<g class="tail">${tail(c, 'M93 73c10 6 12 14 5 25', 'M99 95l-1 3')}</g>
+    <path class="breath" d="M14 80C8 54 34 43 60 45c28 1 42 15 40 35z" fill="${c.fur}"/>${marks(c, 'M48 47l1 9M59 46v11M70 47l-1 12M81 51l-3 11M91 58l-5 9')}
+    <path d="M42 80q2-8 12-8t12 8z" fill="${c.paw}"/>${head(c, 31, 64, { asleep: true, worn, turn: -6 })}`,
   // sitting
-  (c, worn) => `<g class="tail">${line(c[0], 9, 'M72 74c16 0 18 12 11 24')}${line(c[1], 9, 'M84 95l-1 3')}</g>
-    <path d="M28 80c-4-26 7-44 24-44s28 18 24 44z" fill="${c[0]}"/>${line(c[1], 4, 'M75 58l-8 1M77 67l-9 0')}<path d="M43 45q9 6 18 0l-2 24H45z" fill="${c[2]}"/>
-    ${line(c[0], 10, 'M45 62v12M59 62v12')}<path d="M37 80q1-7 8-7t8 7zM51 80q1-7 8-7t8 7z" fill="${c[2]}"/>${head(c, 52, 30, { worn })}`,
+  (c, worn) => `<g class="tail">${tail(c, 'M72 74c16 0 18 12 11 24', 'M84 95l-1 3')}</g>
+    <path d="M28 80c-4-26 7-44 24-44s28 18 24 44z" fill="${c.fur}"/>${marks(c, 'M70 46l-6 4M74 54l-9 3M76 62l-10 2M77 70l-9 1M31 52l5 2M28 61l7 1M27 70l7 0')}<path d="M43 45q9 6 18 0l-2 24H45z" fill="${c.light}"/>
+    ${leg(c, 'M45 62v12M59 62v12')}<path d="M37 80q1-7 8-7t8 7zM51 80q1-7 8-7t8 7z" fill="${c.paw}"/>${head(c, 52, 30, { worn })}`,
   // lying down, with a paw over the edge
-  (c, worn) => `<g class="tail up">${line(c[0], 9, 'M94 72c18-4 6-22 14-32')}${line(c[1], 9, 'M107 43l1-3')}</g>
-    <path d="M16 80c-2-20 22-26 46-26 26 0 40 10 38 26z" fill="${c[0]}"/>${line(c[1], 4, 'M60 54v8M71 55l-1 9M82 59l-3 8')}
-    ${line(c[0], 10, 'M46 74v18')}${line(c[2], 10, 'M46 91v2')}<path d="M18 80q1-8 9-8t9 8z" fill="${c[2]}"/>${head(c, 33, 53, { worn, turn: 5 })}`,
+  (c, worn) => `<g class="tail up">${tail(c, 'M94 72c18-4 6-22 14-32', 'M107 43l1-3')}</g>
+    <path d="M16 80c-2-20 22-26 46-26 26 0 40 10 38 26z" fill="${c.fur}"/>${marks(c, 'M56 54v9M67 54l-1 12M78 57l-2 11M89 62l-4 10')}
+    ${leg(c, 'M46 74v18')}${line(c.paw, 10, 'M46 91v2')}<path d="M18 80q1-8 9-8t9 8z" fill="${c.paw}"/>${head(c, 33, 53, { worn, turn: 5 })}`,
 ];
 // Cats on the floor, to the right of the bookcase. Their feet are at y=120, and the wood is at x=0.
 const BESIDE = [
   // reaching up along the wood
-  (c) => `<g class="tail">${line(c[0], 9, 'M66 106c18 6 26-6 20-20')}${line(c[1], 9, 'M87 89l-1-3')}</g>
-    ${line(c[0], 9, 'M34 58L6 38M38 66L6 54')}${line(c[2], 9, 'M7 38.5L5 37M7 54.5L5 54')}
-    <path d="M22 56c6-10 26-8 32 6 6 16 22 34 16 58H38c2-20-14-40-16-64z" fill="${c[0]}"/>${line(c[1], 4, 'M57 72l-8 3M63 84l-8 2M68 95l-8 1')}
-    <path d="M30 120q1-8 11-8t11 8zM52 120q1-8 11-8t11 8z" fill="${c[2]}"/>${head(c, 38, 42, { turn: -8 })}`,
+  (c) => `<g class="tail">${tail(c, 'M66 106c18 6 26-6 20-20', 'M87 89l-1-3')}</g>
+    ${leg(c, 'M34 58L6 38M38 66L6 54', 9)}${line(c.paw, 9, 'M7 38.5L5 37M7 54.5L5 54')}
+    <path d="M22 56c6-10 26-8 32 6 6 16 22 34 16 58H38c2-20-14-40-16-64z" fill="${c.fur}"/>${marks(c, 'M52 62l-9 3M56 71l-10 3M61 80l-10 3M66 89l-10 2M70 98l-9 1')}
+    <path d="M30 120q1-8 11-8t11 8zM52 120q1-8 11-8t11 8z" fill="${c.paw}"/>${head(c, 38, 42, { turn: -8 })}`,
   // sitting next to a ball of wool
-  (c) => `<g transform="translate(-14 40)"><g class="tail">${line(c[0], 9, 'M34 75c-14 0-18-10-9-18')}${line(c[1], 9, 'M27 55l-2 2')}</g>
-    <path d="M28 80c-4-26 7-44 24-44s28 18 24 44z" fill="${c[0]}"/>${line(c[1], 4, 'M29 58l8 1M27 67l9 0')}<path d="M43 45q9 6 18 0l-2 24H45z" fill="${c[2]}"/>
-    ${line(c[0], 10, 'M45 62v12M60 60l12 8')}<path d="M37 80q1-7 8-7t8 7z" fill="${c[2]}"/>${line(c[2], 9, 'M72 68l2 1')}${head(c, 52, 30, { turn: 7 })}</g>
+  (c) => `<g transform="translate(-14 40)"><g class="tail">${tail(c, 'M34 75c-14 0-18-10-9-18', 'M27 55l-2 2')}</g>
+    <path d="M28 80c-4-26 7-44 24-44s28 18 24 44z" fill="${c.fur}"/>${marks(c, 'M31 51l6 3M28 60l8 2M27 69l8 0M71 49l-7 3M75 58l-8 2')}<path d="M43 45q9 6 18 0l-2 24H45z" fill="${c.light}"/>
+    ${leg(c, 'M45 62v12M60 60l12 8')}<path d="M37 80q1-7 8-7t8 7z" fill="${c.paw}"/>${line(c.paw, 9, 'M72 68l2 1')}${head(c, 52, 30, { turn: 7 })}</g>
     <circle cx="80" cy="107" r="13" fill="#1f3fbf"/>${line('#8fa6ff', 1.8, 'M70 100q10-2 20 6M68 108q10-4 21 6M75 118q0-14 10-22')}${line('#1f3fbf', 2.2, 'M80 119q12 2 22 0')}`,
 ];
 const drawing = (kind, w, h, inside) => `<svg class="${kind}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${inside}</svg>`;
@@ -88,7 +96,7 @@ const GARLANDS = ['stars', 'lights', 'flags']; // the best one is hung
 // `got` lists the ids of the decorations that the year has earned.
 export function decorate(seed, got) {
   const pick = (list, n) => list[n % list.length];
-  const cat = (poses, pose, coat, height, worn) => drawing(`cat ${coat[4]}`, 110, height, pick(poses, pose)(coat, worn));
+  const cat = (poses, pose, coat, height, worn) => drawing(`cat ${coat.name}`, 110, height, pick(poses, pose)(coat, worn));
   const top = cat(ON_TOP, seed + Math.floor(seed / 3), pick(COATS, seed), 80, got);
   const beside = cat(BESIDE, seed, pick(COATS, seed + 1), 120);
   // The hardest ones come first: those that don't fit in the width are left out.
