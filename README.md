@@ -1,6 +1,6 @@
 # Bookshelf
 
-A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. Books can belong to a series, and the list of books to read is grouped by series. The site is in French.
+A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. The books being read lie open on book stands on this year's shelf, with a bookmark. Books can belong to a series, and the list of books to read is grouped by series. The site is in French.
 
 The statistics page shows the books and pages read per month or per year, the most-read authors, the average time to finish a book, and the current and longest streak of days with reading. It uses only the dates, page counts and authors already stored. A book counts on the day it was finished. A day counts for the streak if progress was saved or a book was finished on it.
 
