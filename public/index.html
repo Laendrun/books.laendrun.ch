@@ -17,6 +17,7 @@
   <nav aria-label="Catégories"><a href="#read">Lus <b id="n-read"></b></a><a href="#reading">En cours <b id="n-reading"></b></a><a href="#toread">À lire <b id="n-toread"></b></a></nav>
   <form id="find" role="search">
     <input id="q" type="search" autocomplete="off" aria-label="Chercher un livre par titre, auteur ou ISBN" enterkeyhint="search" placeholder="Titre, auteur ou ISBN">
+    <button id="scan" type="button" hidden>Scanner</button>
   </form>
   <button id="account" type="button">Compte</button>
 </header>
@@ -24,6 +25,7 @@
 <div id="peek" hidden></div>
 <dialog id="book" aria-label="Détails du livre"><div class="box"></div></dialog>
 <dialog id="settings" aria-label="Compte"><div class="box"></div></dialog>
+<dialog id="camera" aria-label="Scanner un code-barres"><div class="box"></div></dialog>
 <div id="toast" role="status"></div>
 <!--demo-->
 <script type="module" src="ui.js"></script>

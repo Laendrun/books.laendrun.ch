@@ -289,6 +289,54 @@ async function search() {
   }, 250);
 }
 
+// Reads the barcode on the back of a book with the browser's own reader. Chrome on Android has one. Browsers
+// without it, such as Safari and Firefox, don't get the button.
+let reader = null;
+async function prepareScan() {
+  if (globalThis.demoFetch || !globalThis.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) return;
+  if (!(await BarcodeDetector.getSupportedFormats()).includes('ean_13')) return;
+  reader = new BarcodeDetector({ formats: ['ean_13'] });
+  $('#scan').hidden = false;
+}
+prepareScan().catch(() => { });
+
+async function scan() {
+  const d = $('#camera');
+  $('.box', d).innerHTML = '<div class="sheet"><button class="close" data-close>Fermer</button><h2>Scanner un livre</h2><video playsinline muted></video><p role="status">Autorise la caméra si le navigateur le demande.</p></div>';
+  const video = $('video', d), say = (text) => $('p', d).textContent !== text && ($('p', d).textContent = text);
+  const on = () => d.open && video.isConnected;
+  d.showModal();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+    if (!on()) return;
+    video.srcObject = stream;
+    await video.play();
+    say('Vise le code-barres au dos du livre.');
+    while (on()) {
+      const codes = (await reader.detect(video)).map((c) => c.rawValue);
+      const isbn = codes.map(parseIsbn).find(Boolean);
+      if (isbn && on()) {
+        navigator.vibrate?.(60);
+        d.close();
+        $('#q').value = isbn;
+        scrollTo(0, 0);
+        return void search();
+      }
+      if (codes.length) say('Ce code n’est pas un ISBN. Celui d’un livre commence par 978 ou 979.');
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  } catch (err) {
+    if (!on()) return; // closing the window while the camera starts also ends up here
+    console.error(err);
+    say({ NotAllowedError: 'La caméra est bloquée. Autorise-la pour ce site dans les réglages du navigateur, ou tape l’ISBN.', NotFoundError: 'Aucune caméra trouvée. Tape l’ISBN à la place.' }[err.name] ?? 'La caméra ne fonctionne pas. Ferme les autres applis qui l’utilisent, ou tape l’ISBN.');
+  } finally {
+    stream?.getTracks().forEach((t) => t.stop());
+  }
+}
+$('#camera').addEventListener('close', () => (document.body.append($('#toast')), $('#camera .box').replaceChildren()));
+document.addEventListener('visibilitychange', () => document.hidden && $('#camera').open && $('#camera').close());
+
 async function add(book, status) {
   const b = withStatus(book, status, today());
   if (!(await save(b, status === 'read' ? `Ajouté à ${today().slice(0, 4)}. Change la date si tu l’as lu avant.` : `Ajouté dans « ${STATUSES[status]} »`))) return;
@@ -549,6 +597,7 @@ document.addEventListener('click', async (e) => {
   const s = el.dataset;
   const id = $('#book').dataset.id;
   if (el.id === 'account') settings();
+  else if (el.id === 'scan') await scan();
   else if ('close' in s) el.closest('dialog').close();
   else if (s.open) show(s.open);
   else if (s.mode) gate(s.mode);
