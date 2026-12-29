@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
 import { decorate, earned, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
@@ -412,4 +412,31 @@ test('seasons and cats that moved', () => {
   // A crown was earned, so it stays on when the season has a hat.
   assert.doesNotMatch(decorate(1, ['crown'], 'halloween').split('class="beside"')[0], /#4b2a6b/);
   assert.match(decorate(1, [], 'halloween').split('class="beside"')[0], /#4b2a6b/);
+});
+
+test('piles on a shelf', () => {
+  const mk = (n, series = '') => ({ book: { title: `t${n}`, series } });
+  const lay = (items, thick = 30) => arrange(items, () => thick);
+  const many = Array.from({ length: 40 }, (_, i) => mk(i));
+  const laid = lay(many);
+  assert.deepEqual(laid.flat(), many); // nothing is lost, and the order stays
+  assert.ok(laid.some((p) => p.length > 1) && laid.every((p) => p.length <= 4) && laid.at(-1).length === 1);
+  assert.ok(lay(many.slice(0, 5)).every((p) => p.length === 1));
+  assert.ok(lay(many, 62).every((p) => p.length <= 2)); // thick books
+  // A series is in one pile or in none.
+  const mixed = many.map((x, i) => mk(i, i % 11 > 5 ? `s${Math.floor(i / 11)}` : i > 20 && i % 11 < 2 ? 'pair' : ''));
+  for (let from = 0; from < 20; from++) {
+    const some = mixed.slice(from), piles = lay(some);
+    assert.deepEqual(piles.flat(), some);
+    for (const p of piles.filter((x) => x.length > 1)) {
+      const at = some.indexOf(p[0]), key = (i) => some[i]?.book.series.toLowerCase();
+      assert.ok(!key(at) || key(at) !== key(at - 1));
+      assert.ok(!key(at + p.length) || key(at + p.length) !== key(at + p.length - 1));
+    }
+  }
+});
+
+test('night', () => {
+  const cats = (sleep) => decorate(1, ['lamp'], 'winter', {}, sleep).match(/data-pet="\w+"/g) ?? [];
+  assert.deepEqual([cats('here'), cats('elsewhere'), cats('')], [['data-pet="pile"'], [], ['data-pet="top"', 'data-pet="beside"']]);
 });
