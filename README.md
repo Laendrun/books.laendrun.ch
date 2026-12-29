@@ -29,6 +29,8 @@ ISBNs are looked up in Open Library, which is free and needs no key. Google Book
 
     npx wrangler@4 secret put GOOGLE_BOOKS_KEY
 
+On a phone whose browser can read barcodes, such as Chrome on Android, the "Scanner" button reads the ISBN with the camera. The picture never leaves the phone. Scanning needs HTTPS.
+
 Searching by title or author asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed. The language filter uses what the catalogues say about each edition, or else the start of its ISBN.
 
 ## Nightly job
