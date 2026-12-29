@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, shelves, splitKnown, withStatus, yearFeats } from './books.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -12,7 +12,10 @@ const count = (n) => n.toLocaleString('fr-FR');
 const decimal = (n) => String(n).replace('.', ',');
 const many = (n, one, more = `${one}s`) => `${count(n)} ${n < 2 ? one : more}`;
 
-let books = new Map();
+let books = new Map(); // what the page shows: `saved` with the steps of `queue` done
+let saved = new Map(); // the books as the server last sent them
+let queue = []; // progress that the server doesn't have yet, see replay() in books.js
+let offline = false; // whether the server was out of reach the last time
 let me = null;
 let titles = null; // the result of the last title search: { q, state: 'wait' | 'ok' | 'error', books, message }
 let lang = 'fr'; // the language of the title search, or '' for all. This device remembers it.
@@ -34,18 +37,29 @@ let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' |
 
 // ---------- Server ----------
 
+const PATIENCE = 5000; // milliseconds to wait for an answer, where there is another way without one
 const send = globalThis.demoFetch ?? ((path, init) => fetch(`api/${path}`, init));
-async function api(path, data, method = data ? 'POST' : 'GET') {
-  let res;
+async function api(path, data, method = data ? 'POST' : 'GET', patience = 0) {
+  let res, answer;
+  const stop = new AbortController(), timer = patience && setTimeout(() => stop.abort(), patience);
   try {
-    res = await send(path, { method, ...(data && { body: JSON.stringify(data), headers: { 'content-type': 'application/json' } }) });
+    res = await send(path, { method, signal: stop.signal, ...(data && { body: JSON.stringify(data), headers: { 'content-type': 'application/json' } }) });
+    clearTimeout(timer);
+    answer = await res.json(); // the server always sends JSON, so anything else comes from something in between
   } catch {
-    throw new Error('Pas de connexion, donc rien n’a été enregistré. Réessaie une fois en ligne.');
+    clearTimeout(timer);
+    if (!offline) setTimeout(reconnect, 5000); // perhaps it was only a moment
+    offline = true;
+    throw Object.assign(new Error(`Pas de connexion${method !== 'GET' && path.startsWith('books') ? ', donc rien n’a été enregistré' : ''}. Réessaie une fois en ligne.`), { offline });
   }
-  const answer = await res.json().catch(() => ({}));
+  offline = false;
   if (!res.ok) {
-    if (res.status === 401 && me) (me = null), books.clear(), closeAll(), gate();
-    throw new Error(answer.error ?? `Le serveur a répondu ${res.status}.`);
+    if (res.status === 401 && me) {
+      const waiting = queue.length;
+      leave();
+      if (waiting) toast('Reconnecte-toi pour envoyer la progression gardée sur cet appareil.');
+    }
+    throw Object.assign(new Error(answer.error ?? `Le serveur a répondu ${res.status}.`), { status: res.status });
   }
   return answer;
 }
@@ -58,30 +72,146 @@ async function secretFor(name, password) {
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function load() {
-  books = new Map((await api('books')).books.map((b) => [b.id, b]));
+// Gets the books of the person who is signed in, who becomes `me`.
+async function load(patience) {
+  const { name, books: list } = await api('books', null, 'GET', patience);
+  if (me && name !== me) {
+    location.reload(); // someone else signed in, in another tab
+    throw new Error('Un autre compte est maintenant connecté.');
+  }
+  me = name;
+  saved = new Map(list.map((b) => [b.id, b]));
+  queue = waiting();
+  refresh();
+}
+// To call after each change to `saved` or `queue`.
+function refresh() {
+  ({ books } = replayAll(saved, queue));
+  keepCopy({ name: me, books: [...saved.values()] });
 }
 
-async function saveAll(list) {
+// The last version of the books stays on this device, for opening the page offline. It is deleted on signing out.
+const canKeep = !globalThis.demoFetch && 'caches' in globalThis;
+let copying = Promise.resolve();
+function keepCopy(copy) {
+  if (!canKeep) return;
+  const text = copy && JSON.stringify(copy);
+  copying = copying.then(async () => {
+    if (text) await (await caches.open('books')).put('/kept-books', new Response(text));
+    else await caches.delete('books');
+  }).catch(console.error);
+}
+const readCopy = async () => (canKeep ? (await (await caches.open('books')).match('/kept-books'))?.json() : null);
+
+// The steps wait in localStorage, apart for each account, until the server has them. Signing out doesn't delete them.
+const queueKey = () => `queue:${me}`;
+function waiting() {
+  try {
+    return JSON.parse(localStorage.getItem(queueKey())) ?? [];
+  } catch {
+    return [];
+  }
+}
+function setQueue(steps) {
+  if (steps.length) localStorage.setItem(queueKey(), JSON.stringify(steps));
+  else localStorage.removeItem(queueKey());
+  queue = steps;
+  refresh();
+}
+function enqueue(steps) {
+  const again = (old) => steps.some((s) => s.id === old.id && s.day === old.day && !s.status && !old.status); // one page a day
+  setQueue([...waiting().filter((old) => !again(old)), ...steps]);
+  if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.().catch(() => { });
+}
+
+// Gets the latest books, does the waiting steps on them, and saves the result.
+async function sync() {
+  await load(PATIENCE);
+  for (let tries = 0; queue.length && tries < 3; tries++) {
+    const sent = queue, { lost } = replayAll(saved, sent);
+    const changed = [...new Set(sent.map((s) => s.id))].filter((id) => books.get(id) !== saved.get(id)).map((id) => books.get(id));
+    const names = [...new Set(lost.map((s) => s.title))];
+    try {
+      if (changed.length) await saveAll(changed, PATIENCE);
+    } catch (err) {
+      if (err.stale) continue; // changed again just now: saveAll() has the latest version
+      throw err;
+    }
+    const done = new Set(sent.map((s) => s.n));
+    setQueue(waiting().filter((s) => !done.has(s.n)));
+    if (names.length) toast(`Progression hors ligne pas reprise pour ${names.map((t) => `« ${t} »`).join(', ')} : le livre a été modifié ou supprimé sur un autre appareil.`);
+    else toast('De nouveau en ligne : ta progression est enregistrée.');
+  }
+}
+
+// Asks whether the server is back. This doesn't hold up changes made in the meantime.
+let asking = false;
+async function reconnect() {
+  if (asking || !me || document.hidden) return;
+  asking = true;
+  try {
+    await api('me', null, 'GET', PATIENCE);
+    await inTurn(() => sync().catch(() => { }));
+  } catch { } finally {
+    asking = false;
+    redrawQuietly();
+  }
+}
+addEventListener('online', reconnect);
+addEventListener('offline', () => ((offline = true), redrawQuietly()));
+setInterval(() => (offline || queue.length) && reconnect(), 30_000);
+addEventListener('storage', (e) => {
+  if (!me || e.key !== queueKey()) return;
+  queue = waiting(); // another tab added a step, or sent them all
+  refresh();
+  redrawQuietly();
+  if (!offline) reconnect();
+});
+
+async function saveAll(list, patience) {
   for (let i = 0; i < list.length; i += 100) {
     const part = list.slice(i, i + 100);
-    const { saved, stale } = await api('books', { books: part });
-    for (const b of part) if (saved[b.id]) books.set(b.id, { ...b, rev: saved[b.id] });
+    const { saved: done, stale } = await api('books', { books: part }, 'POST', patience);
+    for (const b of part) if (done[b.id]) saved.set(b.id, { ...b, rev: done[b.id] });
+    refresh();
     if (stale.length) {
       await load();
-      throw new Error('Ce livre a été modifié sur un autre appareil. La dernière version est maintenant affichée : refais ta modification.');
+      throw Object.assign(new Error('Ce livre a été modifié sur un autre appareil. La dernière version est maintenant affichée : refais ta modification.'), { stale: true });
     }
   }
 }
 
 // Saves one book, then redraws. `said` is the message to show, with an Undo button.
-async function save(book, said) {
+// With `steps`, which are what changed, the book can also be saved offline.
+async function save(book, said, steps) {
   const before = books.get(book.id), had = new Set(rewards().map((r) => r.key));
+  let undo = before ? () => edit(book.id, (now) => ({ ...before, rev: now.rev })) : () => inTurn(() => remove(book.id, true));
   try {
-    await saveAll([{ ...cleanBook(book), rev: book.rev }]);
+    const next = { ...cleanBook(book), rev: book.rev };
+    try {
+      if (steps && (offline || queue.length)) throw Object.assign(new Error(), { offline: true });
+      await saveAll([next], steps && PATIENCE);
+    } catch (err) {
+      if (!steps || !err.offline) throw err;
+      const was = queue, again = undo;
+      try {
+        enqueue(steps);
+      } catch {
+        throw new Error('Pas de connexion, et ce navigateur ne permet pas de garder ta progression. Réessaie une fois en ligne.');
+      }
+      said += `${/[.!]$/.test(said) ? '' : '.'} ${offline ? 'Gardé sur cet appareil jusqu’au retour de la connexion.' : ''}`;
+      undo = () => {
+        if (!queue.some((s) => s.n === steps[0].n)) return again(); // sent in the meantime
+        inTurn(() => {
+          setQueue([...waiting().filter((s) => s.id !== book.id), ...was.filter((s) => s.id === book.id)]);
+          redraw();
+        });
+      };
+      if (!offline) setTimeout(reconnect);
+    }
     const won = rewards().filter((r) => !had.has(r.key));
     if (said && won.length) said += ` 🎉 ${won.length > 1 ? 'Nouvelles décorations' : 'Nouvelle décoration'}${won[0].year ? ` en ${won[0].year}` : ''} : ${won.map((r) => r.name[0].toLowerCase() + r.name.slice(1)).join(', ')} !`;
-    if (said) toast(said, before ? () => edit(book.id, (now) => ({ ...before, rev: now.rev })) : () => inTurn(() => remove(book.id, true)));
+    if (said) toast(said.trim(), undo);
     return true;
   } catch (err) {
     toast(err.message);
@@ -102,7 +232,8 @@ addEventListener('pointerdown', () => {
   });
 }, true);
 // Takes the current version of a book, lets `change` edit a copy, and saves it.
-const edit = (id, change, said) => inTurn(() => {
+const edit = (id, change, said) => inTurn(async () => {
+  if (queue.length) await sync();
   const old = books.get(id);
   if (!old) return;
   const b = structuredClone(old);
@@ -110,11 +241,25 @@ const edit = (id, change, said) => inTurn(() => {
   return save(next, typeof said === 'function' ? said(next) : said);
 });
 
+// Saves progress, also offline. Each step has a `p` or a `status`.
+const track = (id, steps, said) => inTurn(() => {
+  const old = books.get(id), day = today();
+  if (!old) return;
+  const had = openRead(saved.get(id) ?? old)?.log.find((e) => e.d === day)?.p ?? null;
+  const full = steps.map((s) => ({ n: crypto.randomUUID(), id, title: old.title, day, ...s, ...(!s.status && { of: old.pages ?? 100, had }) }));
+  // Here the person sees the page that they correct, also if it is only on this device yet.
+  const seen = openRead(old)?.log.find((e) => e.d === day)?.p ?? null;
+  const next = full.reduce((b, s) => replay(b, s.status ? s : { ...s, had: seen }) ?? b, old);
+  return save(next, said(next), full);
+});
+
 async function remove(id, silent) {
   const before = books.get(id);
   try {
     await api(`books/${id}`, null, 'DELETE');
-    books.delete(id);
+    saved.delete(id);
+    if (queue.length) setQueue(waiting().filter((s) => s.id !== id));
+    else refresh();
     if ($('#book').open) $('#book').close();
     toast(silent ? 'Annulé' : `« ${before.title} » a été supprimé`, silent ? null : () => inTurn(() => save({ ...before, rev: 0 })));
   } catch (err) {
@@ -328,10 +473,23 @@ function redraw() {
   $('#top').hidden = false;
   document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === view() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   for (const s of Object.keys(STATUSES)) $(`#n-${s}`).textContent = by(s).length;
+  const n = new Set(queue.map((s) => s.id)).size, kept = n && `La progression de ${many(n, 'livre')} est gardée sur cet appareil et sera envoyée`;
+  $('#net').hidden = !offline && !n;
+  $('#net').textContent = offline ? `Hors ligne. ${n ? `${kept} au retour de la connexion.` : 'Tu peux noter ta progression : elle sera envoyée au retour de la connexion.'}` : n ? `${kept} dès que possible.` : '';
+  $('#scan').hidden = !reader || offline;
   $('#main').innerHTML = $('#q').value.trim() ? results() : VIEWS[view()]();
   tidy();
   $('#peek').hidden = true;
   if ($('#book').open) details(books.get($('#book').dataset.id));
+}
+
+// For changes that don't come from the person: a page number being typed stays.
+function redrawQuietly() {
+  if (!me) return;
+  const el = document.activeElement, typed = el.matches('#main input') && el.value;
+  redraw();
+  const now = typed && document.getElementById(el.id);
+  if (now) (now.value = typed), now.focus({ preventScroll: true });
 }
 
 // ---------- Search and adding ----------
@@ -358,7 +516,7 @@ function others(q) {
 
 async function searchTitles() {
   const q = $('#q').value.trim();
-  if (q.length < 3 || parseIsbn(q) || (titles?.q === q && titles.state !== 'error')) return;
+  if (offline || q.length < 3 || parseIsbn(q) || (titles?.q === q && titles.state !== 'error')) return;
   const mine = (titles = { q, state: 'wait' });
   redraw();
   try {
@@ -386,6 +544,7 @@ function results() {
     if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Ajoute-le avec son ISBN seul, et la Bibliothèque nationale de France sera consultée la nuit prochaine pour le compléter. Tu peux aussi l’ajouter à la main.</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}">${v}</button>`).join('')}</div>`;
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
   } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
+  if (offline) return `<div class="found">${own ? html : '<h2>Aucun de tes livres ne correspond</h2>'}<p>Hors ligne, seuls tes livres sont cherchés. Pour en ajouter un, attends le retour de la connexion.</p></div>`;
   if (!isbn && !/^[\d\s-]{9,}[\dx]?$/i.test(q)) {
     if (sharedBooks(q).length) html += `<h2>Dans la bibliothèque partagée</h2>${offers(shared.books)}`;
     html += others(q);
@@ -415,6 +574,7 @@ async function search() {
   redraw();
   const q = $('#q').value.trim(), isbn = parseIsbn(q);
   clearTimeout(typing);
+  if (offline) return;
   if (!isbn && !/^[\d\s-]+$/.test(q)) return void (typing = setTimeout(searchShared, 200, q));
   if (!isbn || found?.isbn === isbn || [...books.values()].some((b) => b.isbn === isbn)) return;
   typing = setTimeout(async () => {
@@ -520,21 +680,21 @@ function details(b) {
   const focus = d.dataset.id === b.id ? stops(d).indexOf(document.activeElement) : -1;
   const openEdit = d.dataset.id === b.id && $('details', d)?.open;
   d.dataset.id = b.id;
-  const open = openRead(b);
+  const open = openRead(b), later = offline ? ' later" inert' : '"'; // offline, only progress can be saved
   const facts = [['Série', tome(b)], ['Pages', b.pages], ['Parution', b.published], ['ISBN', b.isbn], ['Ajouté le', b.added && nice(b.added)]].filter((f) => f[1]);
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button>
   <div class="hero">${cover(b)}<div class="in"><h2>${esc(b.title)}</h2><p class="soft">${esc(b.authors)}</p><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
-    <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}">${v}</button>`).join('')}</div></div>
+    <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}"${offline && b.status !== k && !isForward(b.status, k) ? ' disabled' : ''}>${v}</button>`).join('')}</div>${offline ? '<p class="soft">Hors ligne, tu peux noter ta progression, commencer ou terminer ce livre. Le reste attend le retour de la connexion.</p>' : ''}</div>
   ${open ? `<section><h3>Progression</h3><div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'd')}
-    ${open.log.length ? `<ul class="log">${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
-  ${b.reads.length || b.status === 'read' ? `<section><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
+    ${open.log.length ? `<ul class="log${later}>${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
+  ${b.reads.length || b.status === 'read' ? `<section class="${later}><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
     ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
-  <section class="stack"><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
+  <section class="stack${later}><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
-  <section class="stack"><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
+  <section class="stack${later}><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
     <datalist id="all-series">${seriesNames([...books.values()]).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>${siblings(b)}</section>
-  <section class="stack"><h3>Couleurs sur l’étagère</h3><div class="paint"><div inert><div class="case"><ul><li>${spine(b)}</li></ul></div></div><div class="stack">${palette(b, 'colour', 'Dos', SPINES)}${palette(b, 'ink', 'Titre', INKS)}</div></div></section>
-  <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
+  <section class="stack${later}><h3>Couleurs sur l’étagère</h3><div class="paint"><div inert><div class="case"><ul><li>${spine(b)}</li></ul></div></div><div class="stack">${palette(b, 'colour', 'Dos', SPINES)}${palette(b, 'ink', 'Titre', INKS)}</div></div></section>
+  <details class="${later}${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
   if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
 }
 
@@ -602,7 +762,7 @@ const incomplete = (b) => b.isbn && ((!b.cover && !b.manual?.includes('cover')) 
 function settings() {
   const d = $('#settings');
   const gaps = [...books.values()].filter(incomplete).length;
-  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas.</p>
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas${queue.length ? ', sauf la progression notée hors ligne, qui n’est pas encore envoyée' : ''}.</p>
   <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
     <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
   <div class="row"><h3>Couvertures et nombres de pages manquants</h3><p id="gaps">${gaps ? `${many(gaps, 'livre')} avec ISBN à compléter depuis le catalogue en ligne.` : 'Tous les livres avec un ISBN ont leur couverture et leur nombre de pages.'}</p>${gaps ? '<button data-fill>Compléter</button>' : ''}</div>
@@ -681,7 +841,8 @@ function showCode(code) {
 // ---------- Signing in ----------
 
 function gate(mode = 'login') {
-  $('#top').hidden = true;
+  $('#top').hidden = $('#net').hidden = true;
+  keepCopy(null);
   const t = {
     login: ['Tes livres, année après année', 'Se connecter', ['signup', 'Créer un compte'], ['recover', 'Mot de passe oublié']],
     signup: ['Commence ta première étagère', 'Créer le compte', ['login', 'J’ai déjà un compte']],
@@ -697,11 +858,11 @@ function gate(mode = 'login') {
   tidy();
 }
 
-async function enter(name) {
+async function enter(patience) {
   found = titles = shared = null;
-  await load();
-  me = name;
+  await load(patience);
   redraw();
+  if (queue.length) reconnect();
 }
 
 // Runs a form's work with its button disabled, and shows what goes wrong inside the form.
@@ -726,8 +887,8 @@ document.addEventListener('submit', async (e) => {
   if (form.id === 'find') return void (search(), searchTitles());
   if (form.dataset.progress) {
     const p = +new FormData(form).get('p');
-    const finished = (b) => p >= (b.pages ?? 100);
-    return void edit(form.dataset.progress, (b) => (finished(b) ? withStatus(withProgress(b, p, today()), 'read', today()) : withProgress(b, p, today())),
+    const { id, pages } = books.get(form.dataset.progress);
+    return void track(id, [{ p: Math.max(0, Math.min(pages ?? 100, Math.round(p))) }, ...(p >= (pages ?? 100) ? [{ status: 'read' }] : [])],
       (b) => (b.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : b.pages ? `Page ${p} enregistrée` : `${p} % enregistrés`));
   }
   if ('fields' in form.dataset) {
@@ -748,9 +909,9 @@ document.addEventListener('submit', async (e) => {
     return void run(form, async (f) => {
       const secret = await secretFor(f.name, f.password);
       const mode = form.dataset.gate;
-      const { name, recovery } = await api(mode, { name: f.name, secret, ...(mode === 'signup' && { invite: f.invite }), ...(mode === 'recover' && { code: f.code }) });
+      const { recovery } = await api(mode, { name: f.name, secret, ...(mode === 'signup' && { invite: f.invite }), ...(mode === 'recover' && { code: f.code }) });
       if (recovery) await showCode(recovery);
-      await enter(name);
+      await enter();
     });
   }
   if (form.dataset.account) {
@@ -758,7 +919,7 @@ document.addEventListener('submit', async (e) => {
       const kind = form.dataset.account;
       const answer = await api(kind, { secret: await secretFor(me, f.now), ...(kind === 'password' && { next: await secretFor(me, f.next) }) });
       if (kind === 'recovery') return void (await showCode(answer.recovery));
-      if (kind === 'delete-account') return void leave();
+      if (kind === 'delete-account') return void (queue.length && setQueue([]), leave());
       form.reset();
       toast('Mot de passe changé. Il faut se reconnecter sur les autres appareils.');
     });
@@ -772,7 +933,9 @@ function closeAll() {
 function leave() {
   closeAll();
   me = null;
-  books.clear();
+  books = new Map();
+  saved = new Map();
+  queue = [];
   $('#q').value = '';
   gate();
 }
@@ -794,7 +957,9 @@ document.addEventListener('click', async (e) => {
   else if (s.rewards) showRewards(+s.rewards);
   else if (s.mode) gate(s.mode);
   else if (s.status) {
-    if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
+    const { status } = books.get(s.id), said = (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`);
+    if (isForward(status, s.status)) await track(s.id, [{ status: s.status }], said);
+    else if (status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), said);
   } else if ('titles' in s) await searchTitles();
   else if (s.pick) await add(newBook([...sharedBooks($('#q').value.trim()), ...(titles?.books ?? [])].find((b) => b.isbn === s.pick), today()), s.add);
   else if (s.add) await add(found.book ?? newBook({ isbn: found.isbn, title: placeholder(found.isbn) }, today()), s.add);
@@ -833,7 +998,8 @@ document.addEventListener('click', async (e) => {
   } else if (s.copy) {
     await navigator.clipboard.writeText(s.copy).then(() => (el.textContent = 'Copié'), () => (el.textContent = 'Sélectionne-le et copie-le'));
   } else if ('logout' in s) {
-    await api('logout', {}).then(leave, (err) => toast(err.message));
+    if (queue.length) await inTurn(() => sync().catch(() => { }));
+    if (me) await api('logout', {}).then(leave, (err) => toast(err.message));
   }
 });
 
@@ -948,18 +1114,25 @@ addEventListener('scroll', () => peek(null), { passive: true });
 // gets the latest version, so that the next change doesn't clash with it.
 let fresh = Date.now();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !me || Date.now() - fresh < 300_000) return;
+  if (document.hidden || !me || (Date.now() - fresh < 300_000 && !offline && !queue.length)) return;
   fresh = Date.now();
-  inTurn(() => load().then(redraw, () => { }));
+  reconnect();
 });
 
 // ---------- Start ----------
 
+if (!globalThis.demoFetch) navigator.serviceWorker?.register('sw.js').catch(console.error);
+const kept = await readCopy().catch(() => null);
 try {
-  const res = await send('me', { method: 'GET' });
-  if (res.status === 401) gate();
-  else if (!res.ok) throw new Error();
-  else await enter((await res.json()).name);
-} catch {
-  $('#main').innerHTML = '<div class="empty"><h2>Impossible de charger tes livres pour l’instant</h2><p>Ils sont bien enregistrés en ligne. Vérifie ta connexion, puis recharge la page.</p></div>';
+  await enter(kept && PATIENCE);
+  api('me').catch(() => { }); // keeps the session alive
+} catch (err) {
+  if (err.status === 401) gate();
+  else if (err.offline && kept) {
+    me = kept.name;
+    saved = new Map(kept.books.map((b) => [b.id, b]));
+    queue = waiting();
+    ({ books } = replayAll(saved, queue));
+    redraw();
+  } else $('#main').innerHTML = '<div class="empty"><h2>Impossible de charger tes livres pour l’instant</h2><p>Ils sont bien enregistrés en ligne. Vérifie ta connexion, puis recharge la page.</p></div>';
 }

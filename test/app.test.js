@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
@@ -444,4 +444,39 @@ test('one of each cat', () => {
   assert.deepEqual(placeCats(3, 0, true).map((p) => p.pile?.length), [3, undefined, undefined]);
   // On a narrow screen the cat beside the bookcase is on top instead, never in both places: ui.js shows one of the two.
   assert.deepEqual(decorate(1, [], 'winter', { tops: ['gray'], beside: 'black', spare: true }).match(/class="pet[^"]*" data-pet="\w+"/g), ['class="pet" data-pet="top"', 'class="pet spare" data-pet="top"', 'class="pet" data-pet="beside"']);
+});
+
+test('progress made offline', async () => {
+  const reading = (pages, start, ...log) => newBook({ title: 'x', pages, status: 'reading', reads: [{ start, end: null, log: log.map(([d, p]) => ({ d, p, of: pages })) }] }, start);
+  const at = (day, p, had = null, of = 300) => ({ day, p, of, had });
+  const log = (b) => b.reads.at(-1).log.map((e) => `${e.d.slice(8)}:${e.p}`).join(' ');
+  const b = reading(300, '2026-03-01', ['2026-03-02', 40]);
+
+  // The page counts for the day it was entered, also behind a later one from another device.
+  assert.equal(log(replay(b, at('2026-03-03', 80))), '02:40 03:80');
+  const later = reading(300, '2026-03-01', ['2026-03-02', 40], ['2026-03-05', 200]);
+  assert.equal(log(replay(later, at('2026-03-04', 80))), '02:40 04:80 05:200');
+  assert.equal(readingStreak([replay(b, at('2026-03-03', 80))], '2026-03-04').current, 2);
+  // Same day: a correction made here counts, but a page saved elsewhere in the meantime stays if it is further on.
+  assert.equal(log(replay(b, at('2026-03-02', 30, 40))), '02:30');
+  assert.equal(replay(b, at('2026-03-02', 30, 10)), b);
+  assert.equal(log(replay(b, at('2026-03-02', 50, 10))), '02:50');
+  // Finished on another device.
+  const done = withStatus(b, 'read', '2026-03-06');
+  assert.equal(log(replay(done, at('2026-03-04', 90))), '02:40 04:90');
+  assert.equal(replay(done, at('2026-03-07', 90)), null);
+  assert.equal(replay(done, { day: '2026-03-07', status: 'read' }), done);
+  assert.equal(replay(newBook({ title: 'x' }, '2026-03-01'), at('2026-03-04', 90)), null);
+
+  // Doing the steps twice is the same as once.
+  const steps = [{ id: b.id, day: '2026-03-02', p: 20, of: 300, had: 40 }, { id: b.id, day: '2026-03-04', p: 300, of: 300, had: null }, { id: b.id, day: '2026-03-04', status: 'read' }, { id: 'gone', day: '2026-03-04', status: 'read' }];
+  const once = replayAll(new Map([[b.id, b]]), steps);
+  assert.deepEqual(once.lost, [steps[3]]);
+  assert.equal(once.books.get(b.id).reads[0].end, '2026-03-04');
+  assert.equal(replayAll(once.books, steps).books.get(b.id), once.books.get(b.id));
+  assert.equal(b.status, 'reading'); // the version of the server is left alone
+
+  const { browser } = app(), a = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  assert.equal((await a('books')).name, 'simon');
 });
