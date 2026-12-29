@@ -9,6 +9,27 @@ const GOOGLE = 'https://www.googleapis.com/books/v1/volumes';
 // Dates come in many forms and languages, such as "March 2007". Only the year is kept.
 const year = (text) => /\b\d{4}\b/.exec(text ?? '')?.[0] ?? '';
 
+async function google(q, key, get, more = '') {
+  // `country` is needed because Google can't always tell where a Cloudflare server is, and then refuses.
+  const ask = () => get(`${GOOGLE}?q=${encodeURIComponent(q)}&country=CH${more}&key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(8000) });
+  let res = await ask();
+  if (res.status >= 500) res = await ask(); // short outages are common, and a second try often works
+  if (!res.ok) {
+    const { error } = await res.json().catch(() => ({}));
+    console.error('Google Books', res.status, error?.message);
+    const reason = error?.details?.find((d) => d.reason)?.reason ?? error?.errors?.[0]?.reason;
+    throw new Error(`Google Books a répondu ${res.status}${reason ? ` (${reason})` : ''}`);
+  }
+  return (await res.json()).items ?? [];
+}
+
+// An outage must not look like "this book doesn't exist".
+function unavailable(err) {
+  console.error(err);
+  const why = / a répondu /.test(err.message) ? err.message : 'Un catalogue de livres ne répond pas';
+  return Object.assign(new Error(`${why}. Réessaie dans une minute, ou ajoute le livre à la main.`), { status: 502 });
+}
+
 export async function lookup(isbns, { googleKey, get = fetch } = {}) {
   const found = {};
   let failed = null;
@@ -35,17 +56,8 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
   if (googleKey) {
     await Promise.all(isbns.filter((i) => !found[i]?.cover || !found[i]?.pages).map(async (isbn) => {
       try {
-        // `country` is needed because Google can't always tell where a Cloudflare server is, and then refuses.
-        const ask = () => get(`${GOOGLE}?q=isbn:${isbn}&country=CH&key=${encodeURIComponent(googleKey)}`, { signal: AbortSignal.timeout(8000) });
-        let res = await ask();
-        if (res.status >= 500) res = await ask(); // short outages are common, and a second try often works
-        if (!res.ok) {
-          const { error } = await res.json().catch(() => ({}));
-          console.error('Google Books', res.status, error?.message);
-          const reason = error?.details?.find((d) => d.reason)?.reason ?? error?.errors?.[0]?.reason;
-          throw new Error(`Google Books a répondu ${res.status}${reason ? ` (${reason})` : ''}`);
-        }
-        const v = (await res.json()).items?.find((x) => x.volumeInfo?.industryIdentifiers?.some((i) => i.identifier === isbn))?.volumeInfo;
+        const items = await google(`isbn:${isbn}`, googleKey, get);
+        const v = items.find((x) => x.volumeInfo?.industryIdentifiers?.some((i) => i.identifier === isbn))?.volumeInfo;
         if (!v?.title) return;
         const had = found[isbn];
         found[isbn] = {
@@ -61,13 +73,64 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
       }
     }));
   }
-  // An outage must not look like "this book doesn't exist".
-  if (failed && !Object.keys(found).length) {
-    console.error(failed);
-    const why = / a répondu /.test(failed.message) ? failed.message : 'Un catalogue de livres ne répond pas';
-    throw Object.assign(new Error(`${why}. Réessaie dans une minute, ou ajoute le livre à la main.`), { status: 502 });
-  }
+  if (failed && !Object.keys(found).length) throw unavailable(failed);
   return found;
+}
+
+// Finds books by title, author or both. Only editions with an ISBN are returned, the best matches first.
+export async function searchBooks(text, { googleKey, get = fetch } = {}) {
+  const openLibrary = async () => {
+    const fields = 'key,title,author_name,editions,editions.key,editions.title,editions.subtitle,editions.isbn,editions.cover_i,editions.number_of_pages,editions.publish_year';
+    // `isbn:*` asks for an edition that has an ISBN. Signs such as : and " would be read as commands.
+    const params = new URLSearchParams({ q: `${text.replace(/[^\p{L}\p{N}'’ -]+/gu, ' ')} isbn:*`, lang: 'fr', limit: '20', fields });
+    const res = await get(`https://openlibrary.org/search.json?${params}`, { headers: { 'user-agent': 'Bookshelf (personal reading tracker)' }, signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error(`Open Library a répondu ${res.status}`);
+    return ((await res.json()).docs ?? []).map((d) => {
+      const e = d.editions?.docs?.[0] ?? {};
+      return {
+        isbn: firstIsbn(e.isbn), title: withSubtitle(e), authors: (d.author_name ?? []).slice(0, 3).join(', '),
+        pages: e.number_of_pages > 0 ? e.number_of_pages : null, published: year(String(e.publish_year?.[0] ?? '')),
+        cover: e.cover_i > 0 ? `https://covers.openlibrary.org/b/id/${e.cover_i}-L.jpg` : '',
+      };
+    });
+  };
+  const googleBooks = async () => (await google(text, googleKey, get, '&maxResults=30&printType=books')).map(({ volumeInfo: v = {} }) => ({
+    isbn: firstIsbn(v.industryIdentifiers?.map((i) => i.identifier)), title: withSubtitle(v), authors: (v.authors ?? []).join(', '),
+    pages: v.pageCount > 0 ? v.pageCount : null, published: year(v.publishedDate), cover: (v.imageLinks?.thumbnail ?? '').replace(/^http:/, 'https:'),
+  }));
+  const answers = await Promise.allSettled([googleKey ? googleBooks() : [], openLibrary()]);
+  const lists = answers.map((a) => (a.status === 'fulfilled' ? a.value : []));
+  const failed = answers.find((a) => a.status === 'rejected');
+  // Both search inside the books too, so keep only those whose title or author has the words.
+  const books = pickBest(text, lists[0].flatMap((b, i) => [b, lists[1][i]]).concat(lists[1].slice(lists[0].length)).filter(Boolean));
+  if (failed && !books.length) throw unavailable(failed.reason);
+  return books;
+}
+
+const withSubtitle = (b) => (b.subtitle ? `${b.title}: ${b.subtitle}` : b.title ?? '');
+// French editions first, because one Open Library entry can list several ISBNs.
+const firstIsbn = (list) => {
+  const good = (list ?? []).map(parseIsbn).filter(Boolean);
+  return good.find((i) => i.startsWith('9782')) ?? good[0] ?? '';
+};
+const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export function pickBest(text, books, most = 15) {
+  const wanted = fold(text), words = wanted.split(' ');
+  const byIsbn = new Map();
+  for (const b of books) {
+    if (!b.isbn || !b.title) continue;
+    const had = byIsbn.get(b.isbn);
+    byIsbn.set(b.isbn, had ? { ...had, authors: had.authors || b.authors, pages: had.pages ?? b.pages, published: had.published || b.published, cover: had.cover || b.cover } : b);
+  }
+  const score = (b) => {
+    const title = fold(b.title), main = title.split(' ').filter((w) => w.length > 2), all = ` ${title} ${fold(b.authors)} `;
+    if (!words.every((w) => all.includes(` ${w}`))) return -1;
+    // For "camus étranger", the novel comes before the books about it.
+    const exact = title === wanted || (main.length && main.every((w) => words.includes(w)));
+    return (exact ? 4 : title.startsWith(wanted) ? 2 : 0) + (b.cover ? 1 : 0) + (b.pages ? 0.5 : 0);
+  };
+  return [...byIsbn.values()].map((b) => [score(b), b]).filter(([n]) => n >= 0).sort((a, b) => b[0] - a[0]).slice(0, most).map(([, b]) => ({ ...b, title: b.title.slice(0, 300), authors: b.authors.slice(0, 300) }));
 }
 
 // The general catalogue of the Bibliothèque nationale de France: nearly every book published in France.

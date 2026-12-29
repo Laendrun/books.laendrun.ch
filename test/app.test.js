@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from '../src/api.js';
-import { lookup } from '../src/lookup.js';
+import { complete, known } from '../src/catalog.js';
+import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
 import { cleanBook, fromStoryGraph, newBook, openRead, parseIsbn, progress, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
 
@@ -22,7 +23,7 @@ function app(extra) {
       return { status: res.status, set, ...(await res.json()) };
     };
   };
-  return { browser, sql };
+  return { browser, sql, db: ctx.db };
 }
 
 test('ISBN', () => {
@@ -164,5 +165,110 @@ test('lookup', async () => {
   const r = await lookup(both, { get, googleKey: 'k' });
   assert.deepEqual([r[both[0]].pages, r[both[0]].published, r[both[1]].authors, r[both[1]].cover], [80, '2009', 'A, B', 'https://books.google.com/x']);
   assert.equal(calls.length, 3);
-  await assert.rejects(lookup(both, { get: async () => new Response('', { status: 503 }) }), /ne répond pas/);
+  await assert.rejects(lookup(both, { get: async () => new Response('', { status: 503 }) }), /Open Library a répondu 503/);
+  const refused = async (u) => (u.includes('openlibrary') ? new Response('{}') : new Response(JSON.stringify({ error: { message: 'x', errors: [{ reason: 'forbidden' }], details: [{}, { reason: 'SERVICE_DISABLED' }] } }), { status: 403 }));
+  await assert.rejects(lookup(['9780140328721'], { get: refused, googleKey: 'k' }), /Google Books a répondu 403 \(SERVICE_DISABLED\)/);
+  let tries = 0;
+  const shaky = async (u) => (u.includes('openlibrary') ? new Response('{}') : tries++ ? new Response(JSON.stringify(google)) : new Response('', { status: 503 }));
+  assert.equal((await lookup(['9780140328721'], { get: shaky, googleKey: 'k' }))['9780140328721'].title, 'Autre');
+  await assert.rejects(lookup(['9780140328721'], { get: async () => { throw new TypeError('x'); } }), /Un catalogue de livres ne répond pas/);
+});
+
+test('BnF', async () => {
+  const xml = readFileSync(new URL('bnf-sample.xml', import.meta.url), 'utf8');
+  let asked;
+  const found = await lookupBnf(['9782374483900', '9782073005502'], { get: async (u) => ((asked = u), new Response(xml)) });
+  assert.match(decodeURIComponent(asked), /2374483908/);
+  assert.deepEqual(found, { 9782374483900: { isbn: '9782374483900', title: 'Le mariage parfait', authors: 'Jeneva Rose', pages: 375, published: '2022', cover: '' } });
+  await assert.rejects(lookupBnf(['9782374483900'], { get: async () => new Response('<html>') }), /BnF ne répond pas/);
+  const size = async (t) => (await lookupBnf(['9782374483900'], { get: async () => new Response(xml.replace('1 vol. (375 p.)', t)) }))['9782374483900'].pages;
+  assert.deepEqual([await size('1 vol. (XII-503 p.)'), await size('187 p.'), await size('1 vol. (non paginé [32] p.)'), await size('1 vol.')], [503, 187, 32, null]);
+});
+
+test('shared information', async () => {
+  let asked = [];
+  const { browser, db } = app({ lookup: async (l) => (asked.push(...l), {}) });
+  const a = browser(), b = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await b('signup', { name: 'other', secret: secret('b'), invite: 'let-me-in' });
+  const isbn = '9782374483900';
+  const mine = newBook({ title: 'Le mariage parfait', isbn, authors: 'Jeneva Rose', notes: 'private', manual: ['title', 'authors'] }, '2026-01-01');
+  await a('books', { books: [mine] });
+  assert.deepEqual((await b(`lookup?isbn=${isbn}`)).found[isbn], { isbn, title: 'Le mariage parfait', authors: 'Jeneva Rose', pages: null, published: '', cover: '' });
+  // Automatic values only fill gaps. Typed ones replace.
+  const theirs = newBook({ title: 'LE MARIAGE', isbn, pages: 375, cover: 'https://x.test/c.jpg' }, '2026-01-01');
+  await b('books', { books: [theirs] });
+  let c = (await known(db, [isbn]))[isbn];
+  assert.deepEqual([c.title, c.pages, c.cover], ['Le mariage parfait', 375, 'https://x.test/c.jpg']);
+  await b('books', { books: [{ ...theirs, rev: 1, pages: 380, manual: ['pages'] }] });
+  assert.equal((await known(db, [isbn]))[isbn].pages, 380);
+  // Saving something else later doesn't push old values again.
+  await a('books', { books: [{ ...mine, rev: 1, pages: 375, manual: ['title', 'authors', 'pages'] }] });
+  await b('books', { books: [{ ...theirs, rev: 2, pages: 380, manual: ['pages'], rating: 4 }] });
+  assert.equal((await known(db, [isbn]))[isbn].pages, 375);
+  asked = [];
+  assert.equal((await b(`lookup?isbn=${isbn}`)).found[isbn].pages, 375);
+  assert.deepEqual(asked, []); // complete, so nothing outside is asked
+  assert.ok(!JSON.stringify(await known(db, [isbn])).includes('private'));
+});
+
+test('nightly job', async () => {
+  const { browser, db } = app();
+  const a = browser(), b = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await b('signup', { name: 'other', secret: secret('b'), invite: 'let-me-in' });
+  const isbn = '9782374483900', gone = '9782073005502';
+  const mk = (f) => newBook({ status: 'toread', ...f }, '2026-01-01');
+  const bare = mk({ title: `ISBN ${isbn}`, isbn }), typed = mk({ title: 'Mon titre', isbn, pages: 9, manual: ['title', 'pages', 'published'] }), none = mk({ title: `ISBN ${gone}`, isbn: gone }), noIsbn = mk({ title: 'x' });
+  await a('books', { books: [bare, none, noIsbn] });
+  await b('books', { books: [typed] });
+  const calls = [];
+  const facts = { isbn, title: 'Le mariage parfait', authors: 'Jeneva Rose', pages: 375, published: '2022', cover: '' };
+  const env = { db, now: new Date('2026-12-30T02:00:00Z'), lookup: async () => { throw new Error('down'); }, lookupBnf: async (l) => (calls.push([...l].sort()), { [isbn]: facts }) };
+  console.error = () => {};
+  // The BnF is down: nothing is ticked off.
+  assert.deepEqual(await complete({ ...env, lookupBnf: async () => { throw new Error('down'); } }), { searched: 0, completed: 1 });
+  assert.deepEqual(await complete(env), { searched: 2, completed: 2 });
+  assert.deepEqual(calls, [[gone, isbn].sort()]);
+  const [x, y] = [(await a('books')).books.find((k) => k.id === bare.id), (await b('books')).books[0]];
+  // "bare" got the typed title and page count that were shared, and the rest from the BnF.
+  assert.deepEqual([x.title, x.authors, x.pages, x.published, x.manual], ['Mon titre', 'Jeneva Rose', 9, '2022', []]);
+  // Typed fields stay, also the one that was left empty on purpose.
+  assert.deepEqual([y.title, y.authors, y.pages, y.published], ['Mon titre', 'Jeneva Rose', 9, '']);
+  // Not searched again until a week later, and nothing is rewritten.
+  assert.deepEqual(await complete({ ...env, now: new Date('2026-12-31T02:00:00Z') }), { searched: 0, completed: 0 });
+  assert.equal((await complete({ ...env, now: new Date('2027-01-07T02:00:00Z') })).searched, 2);
+  // More than one run's worth of books all get their turn.
+  const lots = Array.from({ length: 25 }, (_, i) => { const s = `97820000${String(i).padStart(4, '0')}`; for (let d = 0; d < 10; d++) if (parseIsbn(s + d)) return mk({ title: `t${i}`, isbn: s + d }); });
+  await a('books', { books: lots });
+  const n = [];
+  for (let i = 0; i < 4; i++) n.push((await complete({ ...env, now: new Date('2027-01-07T03:00:00Z') })).searched);
+  assert.deepEqual(n, [10, 10, 5, 0]);
+});
+
+test('search by title', async () => {
+  const ol = { docs: [
+    { author_name: ['N. K. Jemisin'], editions: { docs: [{ title: 'La cinquième saison', isbn: ['2290172847', '9782290172841'], cover_i: 7, publish_year: [2019] }] } },
+    { author_name: ['X'], editions: { docs: [{ title: 'La cinquième saison sans ISBN' }] } },
+    { author_name: ['Y'], editions: { docs: [] } },
+  ] };
+  const google = { items: [
+    { volumeInfo: { title: 'Autre chose', authors: ['Z'], industryIdentifiers: [{ identifier: '9782253004226' }] } },
+    { volumeInfo: { title: 'La Cinquième Saison', authors: ['N.K. Jemisin'], pageCount: 480, industryIdentifiers: [{ identifier: '9782290172841' }] } },
+    {},
+  ] };
+  const get = async (u) => new Response(JSON.stringify(u.includes('openlibrary') ? ol : google));
+  const want = { isbn: '9782290172841', title: 'La cinquième saison', authors: 'N. K. Jemisin', pages: 480, published: '2019', cover: 'https://covers.openlibrary.org/b/id/7-L.jpg' };
+  assert.deepEqual(await searchBooks('la cinquieme saison jemisin', { get, googleKey: 'k' }), [want]);
+  assert.equal((await searchBooks('cinquième saison', { get })).length, 1);
+  assert.equal((await searchBooks('cinquième saison', { get: async (u) => (u.includes('google') ? new Response('', { status: 403 }) : get(u)), googleKey: 'k' })).length, 1);
+  await assert.rejects(searchBooks('saison', { get: async () => new Response('', { status: 503 }) }), /Open Library a répondu 503/);
+
+  const { browser } = app({ search: (t) => searchBooks(t, { get, googleKey: 'k' }) });
+  const a = browser();
+  assert.equal((await a('search?q=saison')).status, 401);
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  assert.equal((await a('search?q=ab')).status, 400);
+  await a('books', { books: [newBook({ title: 'La Cinquième Saison, T1', isbn: want.isbn, manual: ['title'] }, '2026-01-01')] });
+  assert.deepEqual((await a('search?q=saison%20jemisin')).books, [{ ...want, title: 'La Cinquième Saison, T1' }]);
 });

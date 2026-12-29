@@ -29,6 +29,20 @@ ISBNs are looked up in Open Library, which is free and needs no key. Google Book
 
     npx wrangler@4 secret put GOOGLE_BOOKS_KEY
 
+Searching by title or author asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed.
+
+## Nightly job
+
+Every 10 minutes between 1:00 and 3:50 UTC, `src/catalog.js` takes 10 ISBNs of books with missing information, searches for them in Open Library, Google Books and the catalogue of the French national library (BnF), and fills the gaps. A book that is still incomplete is searched for again after 7 days. The times are under `[triggers]` in `wrangler.toml`.
+
+It never changes a field that has a value, or one that its owner typed or emptied by hand (`manual` in the book's data).
+
+What is known about each ISBN is in the `catalogue` table, which all accounts share: title, author, pages, year and cover address. Catalogues only fill its gaps. What a person types replaces what is there. It doesn't hold who added it. Dates, ratings and notes are never shared.
+
+A database made before this table existed needs it once, before the new code is deployed:
+
+    npx wrangler@4 d1 execute bookshelf --remote --file migrations/2026-12-29-catalogue.sql
+
 ## Accounts
 
 - The browser turns the password into a slow hash (PBKDF2, 600,000 rounds) and sends that. The server stores a hash of it. It never sees the password.

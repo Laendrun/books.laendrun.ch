@@ -9,6 +9,16 @@ export async function known(db, isbns) {
   return Object.fromEntries(results.map((r) => [r.isbn, r]));
 }
 
+// Books in the table with all these words in their title or author.
+export async function findKnown(db, text) {
+  const words = text.split(/\s+/).filter(Boolean).slice(0, 8);
+  const { results } = await db.prepare(
+    `SELECT * FROM catalogue c WHERE title <> '' AND NOT EXISTS (
+       SELECT 1 FROM json_each(?) w WHERE instr(lower(c.title || ' ' || c.authors), lower(w.value)) = 0) LIMIT 15`,
+  ).bind(JSON.stringify(words)).all();
+  return results.map(({ checked, ...b }) => b);
+}
+
 // Adds facts: [{ isbn, title, authors, pages, published, cover, manual }]. They fill gaps, and only the
 // fields in `manual` (typed by a person) replace what is there.
 export async function learn(db, facts, checked = null) {
