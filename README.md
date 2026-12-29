@@ -35,7 +35,7 @@ On a phone whose browser can read barcodes, such as Chrome on Android, the "Scan
 
 The site can be installed as an app, from "Compte" or from the browser's menu. It needs a connection, because nothing is kept for offline use.
 
-Searching by title or author asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed. The language filter uses what the catalogues say about each edition, or else the start of its ISBN.
+While someone types a title or an author, the site shows matching books from the `catalogue` table that all accounts share. Pressing Enter also asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed. The language filter uses what the catalogues say about each edition, or else the start of its ISBN.
 
 ## Nightly job
 

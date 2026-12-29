@@ -299,6 +299,9 @@ export function splitKnown(incoming, existing) {
   return { fresh, known };
 }
 
+// Letters without accents, so that "nesbo" finds "Nesbø".
+export const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 // Languages for the title search: [name, code at Open Library, start of the ISBNs of that language area].
 export const LANGS = {
   fr: ['Français', 'fre', /^(9782|97910)/],

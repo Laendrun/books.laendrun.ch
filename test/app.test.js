@@ -273,6 +273,30 @@ test('search by title', async () => {
   assert.deepEqual((await a('search?q=saison%20jemisin')).books, [{ ...want, title: 'La Cinquième Saison, T1' }]);
 });
 
+test('search in the shared library', async () => {
+  let asked = 0;
+  const outside = [{ isbn: '9782070619191', title: 'Le Sauveur', authors: 'Jo Nesbø', pages: 1, published: '', cover: '' }];
+  const { browser } = app({ search: async () => (asked++, outside), allow: async (kind) => kind !== 'lookup' || asked < 1 });
+  const a = browser(), b = browser();
+  assert.equal((await a('known?q=nesbo')).status, 401);
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await b('signup', { name: 'other', secret: secret('b'), invite: 'let-me-in' });
+  const isbns = ['9782070643028', '9780747532699', '9782253004226'];
+  await a('books', { books: [['Le Bonhomme de neige', 'Jo Nesbø'], ['The Snowman', 'Jo Nesbø'], ['Écœurant Été', 'Šárka Ünal']].map(([title, authors], i) => newBook({ title, authors, isbn: isbns[i], notes: 'private', rating: 4 }, '2026-01-01')) });
+  const find = async (q, lang = '') => (await b(`known?q=${encodeURIComponent(q)}&lang=${lang}`)).books.map((x) => x.isbn).sort();
+  assert.deepEqual(await find('nesbo'), isbns.slice(0, 2).sort());
+  assert.deepEqual(await find('NESBØ neige'), [isbns[0]]);
+  assert.deepEqual(await find('nesbo', 'fr'), [isbns[0]]);
+  assert.deepEqual(await find('ecoeurant ete sarka unal'), [isbns[2]]);
+  assert.deepEqual(await find('...'), []);
+  // Only facts about the book, never whose it is.
+  assert.deepEqual(Object.keys((await b('known?q=neige')).books[0]).sort(), ['authors', 'cover', 'isbn', 'pages', 'published', 'title']);
+  assert.equal(asked, 0);
+  // The full search has them first too.
+  const all = (await b('search?q=nesbo')).books.map((x) => x.isbn);
+  assert.deepEqual([all.length, all[2]], [3, outside[0].isbn]);
+});
+
 test('search in one language', async () => {
   const asked = [];
   const get = async (u) => {
