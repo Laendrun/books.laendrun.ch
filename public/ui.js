@@ -19,6 +19,11 @@ try {
   lang = localStorage.getItem('lang') ?? 'fr';
 } catch {} // storage can be blocked
 if (lang && !Object.hasOwn(LANGS, lang)) lang = 'fr';
+// The series closed on the "À lire" page, in lower case. '' is for the books without a series. This device remembers them.
+let closed = new Set();
+try {
+  closed = new Set(JSON.parse(localStorage.getItem('closed') ?? '[]'));
+} catch {}
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -189,12 +194,13 @@ const VIEWS = {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
     if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
     const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
+    const group = (key, title, count, items) => `<details class="group" data-group="${esc(key)}"${closed.has(key) ? '' : ' open'}><summary><h2>${title}</h2><span class="soft">${count}</span></summary>${pile(items)}</details>`;
     const names = seriesNames(list), alone = list.filter((b) => !b.series);
     if (!names.length) return pile(list);
     return names.map((name) => {
       const all = inSeries([...books.values()], name), n = (s) => all.filter((b) => b.status === s).length;
-      return `<section class="group"><h2>${esc(name)}</h2><p class="soft">${[`${n('toread')} à lire`, n('reading') && `${n('reading')} en cours`, n('read') && many(n('read'), 'lu')].filter(Boolean).join(', ')}</p>${pile(all.filter((b) => b.status === 'toread'))}</section>`;
-    }).join('') + (alone.length ? `<section class="group"><h2>Hors série</h2>${pile(alone)}</section>` : '');
+      return group(name.trim().toLowerCase(), esc(name), [`${n('toread')} à lire`, n('reading') && `${n('reading')} en cours`, n('read') && many(n('read'), 'lu')].filter(Boolean).join(', '), all.filter((b) => b.status === 'toread'));
+    }).join('') + (alone.length ? group('', 'Hors série', `${alone.length} à lire`, alone) : '');
   },
 };
 const tome = (b) => (b.series ? `${b.series}${b.volume != null ? `, tome ${decimal(b.volume)}` : ''}` : '');
@@ -648,6 +654,15 @@ function saveDate(el) {
   }, value && name === 'end' ? `Déplacé en ${value.slice(0, 4)}` : 'Dates enregistrées');
 }
 
+// A click, or Enter, on the name of a series. The browser opens or closes it right after this.
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('.group > summary')?.parentElement;
+  if (!el) return;
+  closed[el.open ? 'add' : 'delete'](el.dataset.group);
+  try {
+    localStorage.setItem('closed', JSON.stringify([...closed]));
+  } catch {}
+});
 $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
