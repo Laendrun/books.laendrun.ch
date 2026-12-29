@@ -65,6 +65,8 @@ export function cleanBook(b) {
   const volume = b.volume == null || b.volume === '' ? null : Number(String(b.volume).replace(',', '.'));
   if (volume !== null && !(volume >= 0 && volume <= 9999 && Number.isInteger(volume * 4))) fail('Le tome doit être un nombre, comme 3 ou 2,5.');
   if (b.isbn && !parseIsbn(b.isbn)) fail('Cet ISBN n’est pas valide.');
+  const colour = text(b.colour, 'couleur', 7).toLowerCase();
+  if (colour && !/^#[\da-f]{6}$/.test(colour)) fail('Cette couleur n’est pas valide.');
   const cover = text(b.cover, 'couverture', 500);
   if (cover && !/^https:\/\/[^\s"'<>\\]+$/.test(cover)) fail('La couverture doit être une adresse https://.');
   if (!Array.isArray(b.reads ?? []) || b.reads?.length > 100) fail('Trop de lectures pour ce livre.');
@@ -90,6 +92,7 @@ export function cleanBook(b) {
     manual: FACTS.filter((k) => Array.isArray(b.manual) && b.manual.includes(k)),
     series: text(b.series, 'série', 200),
     volume,
+    colour,
     status: b.status,
     rating,
     notes: text(b.notes, 'notes', 10000),
@@ -99,7 +102,7 @@ export function cleanBook(b) {
 }
 
 export const newBook = (fields, today) => ({
-  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [], series: '', volume: null,
+  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [], series: '', volume: null, colour: '',
   status: 'toread', rating: null, notes: '', added: today, reads: [], ...fields,
 });
 

@@ -322,3 +322,9 @@ test('a series stands together on its shelf', () => {
   assert.deepEqual(names(list), ['A HP1 HP2 HP? B C N', 'HP1 HP3']);
   assert.deepEqual(names(list.map((b) => ({ ...b, reads: [] })))[1], 'A B C HP1 HP2 HP3 HP? N');
 });
+
+test('spine colour', () => {
+  const mk = (colour) => cleanBook({ ...newBook({ title: 'x' }, '2026-01-01'), colour }).colour;
+  assert.deepEqual([mk('#C8102E'), mk(''), mk(undefined)], ['#c8102e', '', '']);
+  for (const bad of ['red', '#fff', '#12345g', '#fff;x:']) assert.throws(() => mk(bad), /couleur/i);
+});
