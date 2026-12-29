@@ -52,8 +52,9 @@ for (const [back, list] of Object.entries(READ)) {
   });
 }
 const books = [...library.values(),
-  newBook({ title: 'La Cinquième Saison', authors: 'N. K. Jemisin', pages: 468, status: 'reading', reads: [{ start: ago(9), end: null, log: [{ d: ago(8), p: 42, of: 468 }, { d: ago(4), p: 156, of: 468 }, { d: ago(1), p: 291, of: 468 }] }] }, ago(30)),
+  newBook({ title: 'La Cinquième Saison', authors: 'N. K. Jemisin', pages: 468, series: 'Les Livres de la Terre fracturée', volume: 1, status: 'reading', reads: [{ start: ago(9), end: null, log: [{ d: ago(8), p: 42, of: 468 }, { d: ago(4), p: 156, of: 468 }, { d: ago(1), p: 291, of: 468 }] }] }, ago(30)),
   newBook({ title: 'Au Bonheur des Dames', authors: 'Émile Zola', pages: 544, status: 'reading', reads: [{ start: ago(3), end: null, log: [{ d: ago(2), p: 61, of: 544 }] }] }, ago(20)),
+  ...[['Le Ciel de pierre', 3], ['La Porte de cristal', 2]].map(([title, volume]) => newBook({ title, authors: 'N. K. Jemisin', series: 'Les Livres de la Terre fracturée', volume }, ago(2))),
   ...[['L’Arbre-monde', 'Richard Powers', 502], ['Les Misérables', 'Victor Hugo', 1488], ['Babel', 'R. F. Kuang', 545], ['Solaris', 'Stanisław Lem', 204], ['La Cloche de détresse', 'Sylvia Plath', 244], ['Kafka sur le rivage', 'Haruki Murakami', 505], ['La Horde du Contrevent', 'Alain Damasio', 700]].map(([title, authors, pages], i) => newBook({ title, authors, pages }, ago(5 + i * 9))),
 ];
 // The same slow hash as in ui.js, for the password "demo-password".
