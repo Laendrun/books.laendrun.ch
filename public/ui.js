@@ -1,5 +1,5 @@
 import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from './books.js';
-import { REWARDS, bookend, calls, catDrawing, decorate, earned, plant, rewardIcon, seasonOf } from './decor.js';
+import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -171,17 +171,18 @@ function cover(b) {
 document.addEventListener('error', (e) => e.target.matches?.('.cover img') && e.target.remove(), true);
 document.addEventListener('load', (e) => e.target.matches?.('.cover img') && e.target.naturalWidth < 10 && e.target.remove(), true);
 
-// Cats that walked to another place since the page was opened: the year of a shelf → { top, beside }.
-const moved = new Map();
-// At night the cats sleep on the first bookcase of the page.
-const bookcase = (inside, year, got = [], first = true) => `<div class="case" data-year="${year}">${decorate(year + Math.floor(Date.parse(today()) / 86400000), got, seasonOf(today()), moved.get(year), night() ? (first ? 'here' : 'elsewhere') : '')}<ul>${inside}${plant(seasonOf(today()))}</ul></div>`;
+// Cats that changed places since the page was opened: each cat → the one that is where it was.
+const walked = {};
+const dayNumber = () => Math.floor(Date.parse(today()) / 86400000);
+const catPlaces = (n) => placeCats(n, dayNumber(), night()).map((p) => ({ ...p, tops: p.tops.map((c) => walked[c] ?? c), beside: walked[p.beside] ?? p.beside }));
+const bookcase = (inside, year, cats, got = []) => `<div class="case">${decorate(year + dayNumber(), got, seasonOf(today()), cats, night())}<ul>${inside}${plant(seasonOf(today()))}</ul></div>`;
 const spines = (items, year) => arrange(items, (b) => look(b).width).map((pile) => (pile.length > 1 ? `<li class="lying">${pile.map((x) => spine(x.book, x.read, true)).join('')}</li>` : `<li>${spine(pile[0].book, pile[0].read)}</li>`)).join('') + (items.length > 2 ? bookend(year) : '');
 const feats = () => yearFeats([...books.values()], new Date().getFullYear(), today());
 // Every decoration earned, on all shelves.
 const rewards = () => feats().flatMap((f) => earned(f).map((r) => ({ ...r, year: f.year, key: `${f.year} ${r.id}` })));
 
 // The bookend and the plant stand beside the last book. One that would need a shelf of its own is left out.
-// A cat with no room beside the bookcase, as on phones, goes next to the plant, or is left out too.
+// A cat with no room beside the bookcase, as on phones, goes next to the plant, or else on top.
 function tidy() {
   document.documentElement.dataset.season = seasonOf(today());
   document.documentElement.toggleAttribute('data-night', night());
@@ -195,6 +196,7 @@ function tidy() {
     c.classList.toggle('inside', inside);
     c.classList.toggle('off', out && !inside);
     c.style.left = inside ? `${end}px` : '';
+    $('.spare', shelf)?.classList.toggle('off', !out || inside);
   }
 }
 addEventListener('resize', tidy);
@@ -211,17 +213,17 @@ function pet(el) {
   navigator.vibrate?.([25, 50, 25, 50, 25]);
   el.timer = setTimeout(() => (el.innerHTML = catDrawing(el.dataset)), 2200);
 }
-// Lets two cats of different shelves change places, if one bookcase doesn't end up with the same cat twice.
+// Lets a cat change places with the nearest other one, so that both are likely to be on the screen.
 function swap(el) {
-  const home = (x) => x.closest('.case');
-  const mates = (x) => [...home(x).querySelectorAll('.pet')].filter((y) => y !== x && y.offsetWidth).map((y) => y.dataset.coat);
-  const a = el.dataset.coat, others = [...document.querySelectorAll('.pet')].filter((x) => home(x) !== home(el) && x.offsetWidth && x.dataset.coat !== a && !mates(x).includes(a) && !mates(el).includes(x.dataset.coat));
-  if (!others.length) return false;
-  // The nearest one, so that both are likely to be on the screen.
-  const y = (x) => x.getBoundingClientRect().top, to = others.sort((p, q) => Math.abs(y(p) - y(el)) - Math.abs(y(q) - y(el)))[0], b = to.dataset.coat;
-  for (const [x, coat] of [[el, b], [to, a]]) {
-    const year = +home(x).dataset.year;
-    moved.set(year, { ...moved.get(year), [x.dataset.pet]: coat });
+  const y = (x) => x.getBoundingClientRect().top, a = el.dataset.coat;
+  const b = [...document.querySelectorAll('.pet')].filter((x) => x.offsetWidth && x !== el).sort((p, q) => Math.abs(y(p) - y(el)) - Math.abs(y(q) - y(el)))[0]?.dataset.coat;
+  if (!b) return false;
+  const from = (coat) => Object.keys(walked).find((k) => walked[k] === coat) ?? coat, [p, q] = [from(a), from(b)];
+  walked[p] = b;
+  walked[q] = a;
+  for (const x of document.querySelectorAll('.pet')) {
+    if (![a, b].includes(x.dataset.coat)) continue;
+    const coat = x.dataset.coat === a ? b : a;
     clearTimeout(x.timer);
     x.strokes = 0;
     x.dataset.coat = coat;
@@ -244,11 +246,11 @@ const place = (b) => {
 
 const VIEWS = {
   read() {
-    const list = shelves([...books.values()], new Date().getFullYear()), all = feats();
+    const list = shelves([...books.values()], new Date().getFullYear()), all = feats(), cats = catPlaces(list.length);
     return list.map(({ year, items }, i) => {
       const { pages } = all[i], got = earned(all[i]).map((r) => r.id);
       return `<section class="year"><div class="info"><h2${year ? '' : ' class="long"'}>${year ?? 'Année inconnue'}</h2><p>${many(items.length, 'livre')}</p>${pages ? `<p>${many(pages, 'page')}</p>` : ''}${year ? '' : '<p class="soft">Ouvre un livre pour ajouter la date à laquelle tu l’as terminé.</p>'}${year ? `<button class="link" data-rewards="${year}">${got.length} sur ${many(REWARDS.length, 'décoration')}</button>` : ''}</div>
-      ${bookcase(items.length ? spines(items, year ?? 0) : `<li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>`, year ?? 0, got, !i)}</section>`;
+      ${bookcase(items.length ? spines(items, year ?? 0) : `<li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>`, year ?? 0, cats[i], got)}</section>`;
     }).join('');
   },
   reading() {
@@ -677,7 +679,7 @@ function gate(mode = 'login') {
     recover: ['Retrouve tes livres', 'Changer de mot de passe', ['login', 'Retour à la connexion']],
   }[mode];
   const sample = [['En cours', 420], ['Lus', 260], ['À lire', 610], ['Pages', 330], ['ISBN', 180], ['Terminé', 480]].map(([title, pages]) => ({ book: { id: '', title, authors: 'x', pages } }));
-  $('#main').innerHTML = `<div class="gate"><div><h2>${t[0]}</h2><div inert>${bookcase(spines(sample, 0), 0)}</div></div>
+  $('#main').innerHTML = `<div class="gate"><div><h2>${t[0]}</h2><div inert>${bookcase(spines(sample, 0), 0, catPlaces(1)[0])}</div></div>
   <form data-gate="${mode}"><label>Nom d’utilisateur<input id="g-name" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
   ${mode === 'recover' ? '<label>Code de secours<input id="g-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>' : ''}
   <label>${mode === 'recover' ? 'Nouveau mot de passe' : 'Mot de passe'}<input id="g-pass" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"${mode === 'login' ? '' : ' minlength="10"'} required>${mode === 'login' ? '' : '<small>10 caractères au minimum.</small>'}</label>
