@@ -314,3 +314,11 @@ test('series', async () => {
   const [b] = (await a('books')).books;
   assert.deepEqual([b.series, b.volume], ['Harry Hole', 10]);
 });
+
+test('a series stands together on its shelf', () => {
+  const mk = (title, end, series = '', volume = null) => newBook({ title, series, volume, status: 'read', reads: end.split(' ').map((e) => ({ start: null, end: e, log: [] })) }, '2026-01-01');
+  const list = [mk('A', '2026-01-01'), mk('HP2', '2026-02-01', 'Harry Potter', 2), mk('B', '2026-03-01'), mk('HP?', '2026-03-05', 'Harry Potter'), mk('HP1', '2026-04-01 2025-05-01', 'harry potter', 1), mk('C', '2026-05-01'), mk('N', '2026-06-01', 'Harry Hole', 3), mk('HP3', '2025-01-01', 'Harry Potter', 3)];
+  const names = (books) => shelves(books, 2026).map((s) => s.items.map((x) => x.book.title).join(' '));
+  assert.deepEqual(names(list), ['A HP1 HP2 HP? B C N', 'HP1 HP3']);
+  assert.deepEqual(names(list.map((b) => ({ ...b, reads: [] })))[1], 'A B C HP1 HP2 HP3 HP? N');
+});

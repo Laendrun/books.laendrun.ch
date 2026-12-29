@@ -138,7 +138,8 @@ export function withProgress(book, p, today) {
 }
 
 // [{ year, items: [{ book, read }] }], newest year first. A book read twice stands on both shelves.
-// Books with no finish date come last, under year null.
+// Books with no finish date come last, under year null. The books of a series stand together, by number,
+// where the first of them would stand.
 export function shelves(books, thisYear) {
   const years = new Map([[thisYear, []]]);
   const undated = [];
@@ -152,10 +153,21 @@ export function shelves(books, thisYear) {
     if (!done.length && book.status === 'read') undated.push({ book, read: null });
   }
   const list = [...years].sort((a, b) => b[0] - a[0]).map(([year, items]) => ({
-    year, items: items.sort((a, b) => a.read.end.localeCompare(b.read.end) || a.book.title.localeCompare(b.book.title, 'fr')),
+    year, items: together(items.sort((a, b) => a.read.end.localeCompare(b.read.end) || a.book.title.localeCompare(b.book.title, 'fr'))),
   }));
-  if (undated.length) list.push({ year: null, items: undated.sort((a, b) => a.book.title.localeCompare(b.book.title, 'fr')) });
+  if (undated.length) list.push({ year: null, items: together(undated.sort((a, b) => a.book.title.localeCompare(b.book.title, 'fr'))) });
   return list;
+}
+
+function together(items) {
+  const groups = new Map();
+  for (const x of items) {
+    const key = x.book.series ? sameSeries(x.book.series) : x; // a book without a series is a group of its own
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(x);
+  }
+  // Without a number, or with the same one, the order stays as it was.
+  return [...groups.values()].flatMap((g) => g.sort((a, b) => (a.book.volume ?? Infinity) - (b.book.volume ?? Infinity) || 0));
 }
 
 const sameSeries = (name) => name.trim().toLowerCase();
