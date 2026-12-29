@@ -422,6 +422,21 @@ function manual() {
 
 // ---------- Account ----------
 
+// Chrome says here that the site can be installed. The event is kept, so that the button in "Compte" can use it.
+let installer = null;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installer = e;
+  if ($('#install')) $('#install').innerHTML = installOffer();
+});
+addEventListener('appinstalled', () => {
+  installer = null;
+  $('#install-row')?.remove();
+});
+const installOffer = () => (installer ? '<p>Elle aura son icône sur ton écran d’accueil et s’ouvrira sans la barre du navigateur.</p><div><button data-install>Installer</button></div>'
+  : '<p>Dans Chrome, ouvre le menu ⋮, puis choisis l’option pour installer l’appli ou l’ajouter à l’écran d’accueil. Sur iPhone, touche Partager, puis « Sur l’écran d’accueil ».</p>');
+const installRow = () => (globalThis.demoFetch || matchMedia('(display-mode: standalone)').matches ? '' : `<div class="row" id="install-row"><h3>Installer l’appli</h3><div class="stack" id="install">${installOffer()}</div></div>`);
+
 const incomplete = (b) => b.isbn && ((!b.cover && !b.manual?.includes('cover')) || (!b.pages && !b.manual?.includes('pages')));
 
 function settings() {
@@ -436,6 +451,7 @@ function settings() {
     <details><summary>Changer de mot de passe</summary><form class="fields" data-account="password"><label>Mot de passe actuel<input id="pw-now" name="now" type="password" autocomplete="current-password" required></label><label>Nouveau mot de passe, 10 caractères au minimum<input id="pw-new" name="next" type="password" autocomplete="new-password" minlength="10" required></label><p class="error" role="alert"></p><div><button class="main">Changer</button></div></form></details>
     <details><summary>Obtenir un nouveau code de secours</summary><form class="fields" data-account="recovery"><p>L’ancien code ne fonctionnera plus.</p><label>Mot de passe actuel<input id="pw-rec" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Obtenir un nouveau code</button></div></form></details>
     <details><summary>Supprimer ton compte</summary><form class="fields" data-account="delete-account"><p>Ton compte et tous tes livres seront supprimés définitivement. Télécharge d’abord tes livres si tu veux les garder.</p><label>Mot de passe actuel<input id="pw-del" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Supprimer mon compte et mes livres</button></div></form></details></div>
+  ${installRow()}
   <div class="row"><button data-logout>Se déconnecter</button></div></div>`;
   if (!d.open) d.showModal();
 }
@@ -620,7 +636,12 @@ document.addEventListener('click', async (e) => {
   else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
   else if ('colour' in s) await edit(id, (b) => void (b.colour = s.colour), 'Couleur enregistrée');
   else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
-  else if ('import' in s) {
+  else if ('install' in s) {
+    const e = installer;
+    installer = null; // the browser accepts each event only once
+    await e.prompt();
+    if ((await e.userChoice).outcome !== 'accepted' && $('#install')) $('#install').innerHTML = installOffer();
+  } else if ('import' in s) {
     el.disabled = true;
     try {
       const n = incoming.length;
