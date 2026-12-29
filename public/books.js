@@ -20,6 +20,26 @@ export function isDate(s) {
   return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s;
 }
 
+// What a catalogue can say about a book. `manual` on a book lists the ones its owner typed or emptied.
+export const FACTS = ['title', 'authors', 'pages', 'published', 'cover'];
+
+// A book added with its ISBN alone gets this title until a catalogue knows better.
+export const placeholder = (isbn) => `ISBN ${isbn}`;
+export const isPlaceholder = (title) => /^ISBN 97[89]\d{10}$/.test(title);
+
+// Fills the gaps of a book from `facts`. Returns the new book, or null if there was nothing to fill.
+export function fillMissing(book, facts) {
+  const b = { ...book };
+  let filled = false;
+  for (const k of FACTS) {
+    const gap = k === 'title' ? isPlaceholder(b.title) : !b[k];
+    if (!gap || !facts[k] || b.manual?.includes(k)) continue;
+    b[k] = typeof facts[k] === 'string' ? facts[k].slice(0, { title: 300, authors: 300, published: 40, cover: 500 }[k]) : facts[k];
+    filled = true;
+  }
+  return filled ? b : null;
+}
+
 const fail = (message) => {
   throw Object.assign(new Error(message), { status: 400 });
 };
@@ -65,6 +85,7 @@ export function cleanBook(b) {
     pages,
     published: text(b.published, 'parution', 40),
     cover,
+    manual: FACTS.filter((k) => Array.isArray(b.manual) && b.manual.includes(k)),
     status: b.status,
     rating,
     notes: text(b.notes, 'notes', 10000),
@@ -74,7 +95,7 @@ export function cleanBook(b) {
 }
 
 export const newBook = (fields, today) => ({
-  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '',
+  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [],
   status: 'toread', rating: null, notes: '', added: today, reads: [], ...fields,
 });
 

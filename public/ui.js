@@ -1,4 +1,4 @@
-import { STATUSES, cleanBook, fromStoryGraph, newBook, openRead, parseIsbn, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, STATUSES, cleanBook, fillMissing, fromStoryGraph, newBook, openRead, parseIsbn, placeholder, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -218,7 +218,7 @@ function results() {
       const b = found.book;
       html = `<h2>Ajouter ce livre</h2><div class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}"${k === 'toread' ? ' class="main"' : ''}>${v}</button>`).join('')}</div></div></div>`;
     }
-    if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Il n’est pas dans le catalogue en ligne. Tu peux l’ajouter à la main.</p>`;
+    if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Ajoute-le avec son ISBN seul, et la Bibliothèque nationale de France sera consultée la nuit prochaine pour le compléter. Tu peux aussi l’ajouter à la main.</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}">${v}</button>`).join('')}</div>`;
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
   } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
   else html = `<h2>Aucun de tes livres ne correspond</h2><p>Pour ajouter un nouveau livre, tape son ISBN. Il se trouve au dos, près du code-barres.</p>`;
@@ -299,6 +299,7 @@ const fields = (b) => `<form class="fields" data-fields novalidate>
   <label>Auteur<input id="f-authors" name="authors" value="${esc(b.authors)}" maxlength="300"></label>
   <div class="two"><label>Pages<input id="f-pages" name="pages" type="number" inputmode="numeric" min="1" max="20000" value="${esc(b.pages)}"></label><label>Parution<input id="f-published" name="published" value="${esc(b.published)}" maxlength="40"></label></div>
   <div class="two"><label>ISBN<input id="f-isbn" name="isbn" inputmode="numeric" value="${esc(b.isbn)}"></label><label>Adresse de l’image de couverture<input id="f-cover" name="cover" type="url" value="${esc(b.cover)}" placeholder="https://"></label></div>
+  <p class="soft">Si le livre a un ISBN, ces informations servent aussi aux autres comptes du site. Tes dates, ta note et tes commentaires restent privés.</p>
   <p class="error" role="alert"></p>
   <div class="acts"><button class="main">${b.rev ? 'Enregistrer' : 'Ajouter à ma liste'}</button>${b.rev ? '<button type="button" data-remove>Supprimer ce livre</button>' : ''}</div></form>`;
 
@@ -313,9 +314,11 @@ function manual() {
 
 // ---------- Account ----------
 
+const incomplete = (b) => b.isbn && ((!b.cover && !b.manual?.includes('cover')) || (!b.pages && !b.manual?.includes('pages')));
+
 function settings() {
   const d = $('#settings');
-  const gaps = [...books.values()].filter((b) => b.isbn && (!b.cover || !b.pages)).length;
+  const gaps = [...books.values()].filter(incomplete).length;
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas.</p>
   <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
     <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
@@ -353,7 +356,7 @@ async function preview(file) {
 
 async function fill(button) {
   button.disabled = true;
-  const list = [...books.values()].filter((b) => b.isbn && (!b.cover || !b.pages));
+  const list = [...books.values()].filter(incomplete);
   let done = 0, better = 0;
   const say = (t) => $('#gaps') && ($('#gaps').textContent = t);
   try {
@@ -363,8 +366,8 @@ async function fill(button) {
       const { found } = await api(`lookup?isbn=${part.map((b) => b.isbn).join(',')}`);
       const changed = part.flatMap((old) => {
         const b = books.get(old.id), f = found[old.isbn];
-        if (!b || !f || !((!b.cover && f.cover) || (!b.pages && f.pages))) return [];
-        return [{ ...b, cover: b.cover || f.cover, pages: b.pages ?? f.pages, published: b.published || f.published.slice(0, 40) }];
+        const better = b && f && fillMissing(b, f);
+        return better ? [better] : [];
       });
       if (changed.length) await saveAll(changed);
       better += changed.length;
@@ -444,8 +447,10 @@ document.addEventListener('submit', async (e) => {
   if ('fields' in form.dataset) {
     return void run(form, async (f) => {
       const old = books.get($('#book').dataset.id) ?? newBook({}, today());
-      const b = { ...old, ...f, pages: f.pages || null };
-      cleanBook(b); // shows a mistake next to the form
+      const b = cleanBook({ ...old, ...f, pages: f.pages || null }); // shows a mistake next to the form
+      b.rev = old.rev;
+      // What was typed or emptied here stays as it is: the nightly job leaves these fields alone.
+      b.manual = FACTS.filter((k) => old.manual?.includes(k) || (b[k] ?? '') !== (old[k] ?? ''));
       if (await save(b, old.rev ? 'Modifications enregistrées' : 'Ajouté dans « À lire »')) if (!old.rev) $('#book').close(), ($('#q').value = ''), (found = null), (location.hash = 'toread'), redraw();
     });
   }
@@ -497,7 +502,7 @@ document.addEventListener('click', async (e) => {
   else if (s.mode) gate(s.mode);
   else if (s.status) {
     if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
-  } else if (s.add) await add(found.book, s.add);
+  } else if (s.add) await add(found.book ?? newBook({ isbn: found.isbn, title: placeholder(found.isbn) }, today()), s.add);
   else if ('manual' in s) manual();
   else if ('remove' in s) await inTurn(() => remove(id));
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
@@ -601,6 +606,15 @@ document.addEventListener('pointerover', (e) => e.pointerType === 'mouse' && pee
 document.addEventListener('focusin', (e) => e.target.matches('.spine:focus-visible') && peek(e.target));
 document.addEventListener('focusout', () => peek(null));
 addEventListener('scroll', () => peek(null), { passive: true });
+
+// The nightly job and other devices change books too. A page that comes back into view after a while
+// gets the latest version, so that the next change doesn't clash with it.
+let fresh = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !me || Date.now() - fresh < 300_000) return;
+  fresh = Date.now();
+  inTurn(() => load().then(redraw, () => { }));
+});
 
 // ---------- Start ----------
 

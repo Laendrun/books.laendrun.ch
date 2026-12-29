@@ -1,5 +1,6 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
 import { cleanBook, parseIsbn } from '../public/books.js';
+import { known, learn, share } from './catalogue.js';
 
 const MAX_BOOKS = 5000; // for each account
 const SESSION_DAYS = 400; // the longest that browsers keep a cookie
@@ -33,7 +34,7 @@ async function body(request) {
   try {
     const data = JSON.parse(text);
     if (data && typeof data === 'object') return data;
-  } catch {}
+  } catch { }
   fail(400, 'Requête illisible.');
 }
 
@@ -175,6 +176,7 @@ async function route(request, ctx) {
       const { n } = await db.prepare('SELECT count(*) AS n FROM books WHERE user_id = ?').bind(user.id).first();
       if (n + list.length > MAX_BOOKS) fail(400, `Un compte peut contenir ${MAX_BOOKS} livres.`);
     }
+    const { results: old } = await db.prepare('SELECT id, data FROM books WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))').bind(user.id, JSON.stringify(list.map((b) => b.id))).all();
     // One statement, because a free Worker may run only 50 in a request.
     const { results } = await db.prepare(
       `INSERT INTO books (user_id, id, rev, data, updated)
@@ -184,6 +186,8 @@ async function route(request, ctx) {
        RETURNING id, rev`,
     ).bind(user.id, new Date().toISOString(), JSON.stringify(list)).all();
     const saved = Object.fromEntries(results.map((r) => [r.id, r.rev]));
+    const before = Object.fromEntries(old.map((r) => [r.id, JSON.parse(r.data)]));
+    await share(db, list.filter((b) => b.id in saved).map((b) => JSON.parse(b.data)), before);
     return json({ saved, stale: list.filter((b) => !(b.id in saved)).map((b) => b.id) });
   }
 
@@ -196,7 +200,23 @@ async function route(request, ctx) {
     const isbns = [...new Set((url.searchParams.get('isbn') ?? '').split(',').map(parseIsbn).filter(Boolean))];
     if (!isbns.length || isbns.length > 20) fail(400, 'Envoie de 1 à 20 ISBN valides.');
     await limit('lookup', user.id);
-    return json({ found: await ctx.lookup(isbns) });
+    // What people here already entered comes first. The rest is searched outside.
+    const own = await known(db, isbns);
+    const open = isbns.filter((i) => !own[i]?.title || !own[i].cover || !own[i].pages);
+    let news = {};
+    try {
+      if (open.length) news = await ctx.lookup(open);
+    } catch (err) {
+      if (!isbns.some((i) => own[i]?.title)) throw err;
+    }
+    await learn(db, Object.values(news));
+    const found = {};
+    for (const isbn of isbns) {
+      const a = own[isbn], b = news[isbn];
+      if (!a?.title && !b) continue;
+      found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '' };
+    }
+    return json({ found });
   }
 
   fail(404, 'Il n’y a rien ici.');

@@ -1,6 +1,7 @@
 // Cloudflare Workers entry point. Static files in public/ are served by the assets binding.
 import { handleApi } from './src/api.js';
-import { lookup } from './src/lookup.js';
+import { complete } from './src/catalogue.js';
+import { lookup, lookupBnf } from './src/lookup.js';
 
 export default {
   fetch(request, env) {
@@ -12,5 +13,11 @@ export default {
       allow: async (kind, key) => (await (kind === 'auth' ? env.AUTH_LIMIT : env.LOOKUP_LIMIT).limit({ key })).success,
       lookup: (isbns) => lookup(isbns, { googleKey: env.GOOGLE_BOOKS_KEY }),
     });
+  },
+
+  // Runs at the times under [triggers] in wrangler.toml.
+  async scheduled(event, env) {
+    const done = await complete({ db: env.DB, lookup: (isbns) => lookup(isbns, { googleKey: env.GOOGLE_BOOKS_KEY }), lookupBnf });
+    console.log(`Nightly job: searched for ${done.searched} ISBNs, completed ${done.completed} books.`);
   },
 };
