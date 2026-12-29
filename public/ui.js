@@ -1,4 +1,5 @@
-import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from './books.js';
+import { REWARDS, decorate, earned, rewardIcon } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -73,9 +74,11 @@ async function saveAll(list) {
 
 // Saves one book, then redraws. `said` is the message to show, with an Undo button.
 async function save(book, said) {
-  const before = books.get(book.id);
+  const before = books.get(book.id), had = new Set(rewards().map((r) => r.key));
   try {
     await saveAll([{ ...cleanBook(book), rev: book.rev }]);
+    const won = rewards().filter((r) => !had.has(r.key));
+    if (said && won.length) said += ` 🎉 ${won.length > 1 ? 'Nouvelles décorations' : 'Nouvelle décoration'}${won[0].year ? ` en ${won[0].year}` : ''} : ${won.map((r) => r.name[0].toLowerCase() + r.name.slice(1)).join(', ')} !`;
     if (said) toast(said, before ? () => edit(book.id, (now) => ({ ...before, rev: now.rev })) : () => inTurn(() => remove(book.id, true)));
     return true;
   } catch (err) {
@@ -167,16 +170,29 @@ document.addEventListener('error', (e) => e.target.matches?.('.cover img') && e.
 document.addEventListener('load', (e) => e.target.matches?.('.cover img') && e.target.naturalWidth < 10 && e.target.remove(), true);
 
 const PLANT = '<li class="plant" aria-hidden="true"><svg viewBox="0 0 58 104"><g fill="none" stroke="#3f8f4f" stroke-width="9" stroke-linecap="round"><path d="M29 70C28 46 27 30 30 8"/><path d="M27 70C22 50 16 40 8 30"/><path d="M31 70c5-20 11-30 19-38" stroke="#5fb368"/><path d="M29 72c-6-10-13-14-22-16" stroke="#5fb368"/></g><path fill="#f6efe2" d="M10 66h38l-5 38H15z"/><path fill="#0002" d="M36 66h12l-5 38h-9z"/></svg></li>';
-const bookcase = (items, end = PLANT) => `<div class="case"><ul>${items.map((x) => spine(x.book, x.read)).join('')}${end}</ul></div>`;
+const bookcase = (inside, seed, got = []) => `<div class="case">${decorate(seed + Math.floor(Date.parse(today()) / 86400000), got)}<ul>${inside}${PLANT}</ul></div>`;
+const spines = (items) => items.map((x) => spine(x.book, x.read)).join('');
+const feats = () => yearFeats([...books.values()], new Date().getFullYear(), today());
+// Every decoration earned, on all shelves.
+const rewards = () => feats().flatMap((f) => earned(f).map((r) => ({ ...r, year: f.year, key: `${f.year} ${r.id}` })));
 
 // The plant stands beside the last book. If it would need a shelf of its own, it is left out.
-function tidyPlants() {
+// A cat with no room beside the bookcase, as on phones, goes next to the plant, or is left out too.
+function tidy() {
   for (const p of document.querySelectorAll('.plant')) {
     p.classList.remove('off');
     p.classList.toggle('off', p.offsetTop > p.previousElementSibling.offsetTop + 20);
   }
+  for (const c of document.querySelectorAll('.beside')) {
+    const shelf = c.parentElement, plant = $('.plant', shelf), end = plant.offsetLeft + plant.offsetWidth;
+    const out = shelf.getBoundingClientRect().right + 116 > shelf.parentElement.getBoundingClientRect().right;
+    const inside = out && !plant.matches('.off') && end + 116 <= shelf.clientWidth;
+    c.classList.toggle('inside', inside);
+    c.classList.toggle('off', out && !inside);
+    c.style.left = inside ? `${end}px` : '';
+  }
 }
-addEventListener('resize', tidyPlants);
+addEventListener('resize', tidy);
 
 const dates = (r) => (r?.end ? (r.start ? `Du ${nice(r.start)} au ${nice(r.end)}` : `Terminé le ${nice(r.end)}`) : r?.start ? `Commencé le ${nice(r.start)}` : '');
 const place = (b) => {
@@ -188,11 +204,11 @@ const place = (b) => {
 
 const VIEWS = {
   read() {
-    const list = shelves([...books.values()], new Date().getFullYear());
-    return list.map(({ year, items }) => {
-      const pages = items.reduce((n, x) => n + (x.book.pages ?? 0), 0);
-      return `<section class="year"><div class="info"><h2${year ? '' : ' class="long"'}>${year ?? 'Année inconnue'}</h2><p>${many(items.length, 'livre')}</p>${pages ? `<p>${many(pages, 'page')}</p>` : ''}${year ? '' : '<p class="soft">Ouvre un livre pour ajouter la date à laquelle tu l’as terminé.</p>'}</div>
-      ${items.length ? bookcase(items) : `<div class="case"><ul><li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>${PLANT}</ul></div>`}</section>`;
+    const list = shelves([...books.values()], new Date().getFullYear()), all = feats();
+    return list.map(({ year, items }, i) => {
+      const { pages } = all[i], got = earned(all[i]).map((r) => r.id);
+      return `<section class="year"><div class="info"><h2${year ? '' : ' class="long"'}>${year ?? 'Année inconnue'}</h2><p>${many(items.length, 'livre')}</p>${pages ? `<p>${many(pages, 'page')}</p>` : ''}${year ? '' : '<p class="soft">Ouvre un livre pour ajouter la date à laquelle tu l’as terminé.</p>'}${year ? `<button class="link" data-rewards="${year}">${got.length} sur ${many(REWARDS.length, 'décoration')}</button>` : ''}</div>
+      ${bookcase(items.length ? spines(items) : `<li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>`, year ?? 0, got)}</section>`;
     }).join('');
   },
   reading() {
@@ -262,7 +278,7 @@ function redraw() {
   document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === view() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   for (const s of Object.keys(STATUSES)) $(`#n-${s}`).textContent = by(s).length;
   $('#main').innerHTML = $('#q').value.trim() ? results() : VIEWS[view()]();
-  tidyPlants();
+  tidy();
   $('#peek').hidden = true;
   if ($('#book').open) details(books.get($('#book').dataset.id));
 }
@@ -501,6 +517,18 @@ function manual() {
   $('#f-title').focus();
 }
 
+// ---------- Decorations ----------
+
+const GOALS = { books: ['Livres lus dans l’année', 'livre'], month: ['Livres lus en un seul mois', 'livre'], pages: ['Pages lues dans l’année', 'page'], streak: ['Jours de lecture d’affilée', 'jour'] };
+function showRewards(year) {
+  const d = $('#rewards'), f = feats().find((x) => x.year === year);
+  if (!f) return;
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Décorations ${year}</h2><p>Chaque année a les siennes. Elles apparaissent autour de son étagère dès que tu les gagnes.</p>
+  ${Object.entries(GOALS).map(([of, [title, unit]]) => `<section><h3>${title}</h3><p>${of === 'month' || of === 'streak' ? 'Ton record' : 'Pour l’instant'} : ${many(f[of], unit)}</p><ul class="rewards">${REWARDS.filter((r) => r.of === of).map((r) => `<li${f[of] >= r.need ? '' : ' class="locked"'}><div class="icon" aria-hidden="true">${rewardIcon(r)}</div><b>${r.name}</b><span class="soft">${f[of] >= r.need ? `Gagné avec ${many(r.need, unit)}` : `À partir de ${many(r.need, unit)}`}</span></li>`).join('')}</ul></section>`).join('')}</div>`;
+  d.showModal();
+  d.scrollTop = 0;
+}
+
 // ---------- Account ----------
 
 // Chrome says here that the site can be installed. The event is kept, so that the button in "Compte" can use it.
@@ -609,12 +637,13 @@ function gate(mode = 'login') {
     recover: ['Retrouve tes livres', 'Changer de mot de passe', ['login', 'Retour à la connexion']],
   }[mode];
   const sample = [['En cours', 420], ['Lus', 260], ['À lire', 610], ['Pages', 330], ['ISBN', 180], ['Terminé', 480]].map(([title, pages]) => ({ book: { id: '', title, authors: 'x', pages } }));
-  $('#main').innerHTML = `<div class="gate"><div><h2>${t[0]}</h2><div inert>${bookcase(sample)}</div></div>
+  $('#main').innerHTML = `<div class="gate"><div><h2>${t[0]}</h2><div inert>${bookcase(spines(sample), 0)}</div></div>
   <form data-gate="${mode}"><label>Nom d’utilisateur<input id="g-name" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
   ${mode === 'recover' ? '<label>Code de secours<input id="g-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>' : ''}
   <label>${mode === 'recover' ? 'Nouveau mot de passe' : 'Mot de passe'}<input id="g-pass" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"${mode === 'login' ? '' : ' minlength="10"'} required>${mode === 'login' ? '' : '<small>10 caractères au minimum.</small>'}</label>
   ${mode === 'signup' ? '<label>Code d’invitation<input id="g-invite" name="invite" autocomplete="off" required><small>Demande-le à la personne qui gère ce site.</small></label>' : ''}
   <p class="error" role="alert"></p><button class="main">${t[1]}</button><div class="acts">${t.slice(2).map(([m, label]) => `<button type="button" class="link" data-mode="${m}">${label}</button>`).join('')}</div></form></div>`;
+  tidy();
 }
 
 async function enter(name) {
@@ -710,6 +739,7 @@ document.addEventListener('click', async (e) => {
   else if (el.id === 'scan') await scan();
   else if ('close' in s) el.closest('dialog').close();
   else if (s.open) show(s.open);
+  else if (s.rewards) showRewards(+s.rewards);
   else if (s.mode) gate(s.mode);
   else if (s.status) {
     if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
@@ -840,7 +870,7 @@ document.addEventListener('toggle', (e) => e.target.id === 'stat-table' && e.tar
 $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
-$('#settings').addEventListener('close', () => document.body.append($('#toast')));
+for (const id of ['#settings', '#rewards']) $(id).addEventListener('close', () => document.body.append($('#toast')));
 const leaveSearch = () => (($('#q').value = ''), redraw(), scrollTo(0, 0));
 addEventListener('hashchange', leaveSearch);
 // The page that is already open sends no hashchange, but its link must close the search too.

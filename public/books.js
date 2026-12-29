@@ -188,12 +188,30 @@ export const seriesNames = (books) => [...new Map(books.filter((b) => b.series).
 // Days in a row with reading: a day counts if progress was saved on it, or a book finished.
 // The current streak lasts until a whole day has passed without reading, so yesterday is enough.
 export function readingStreak(books, today) {
-  const nums = books.flatMap((b) => b.reads.flatMap((r) => [...r.log.filter((e) => e.p > 0).map((e) => e.d), ...(r.end ? [r.end] : [])]))
-    .filter((d) => d <= today).map((d) => Date.parse(d) / 86400000);
-  const now = Date.parse(today) / 86400000, days = [...new Set(nums)].sort((a, b) => a - b);
-  let run = 0, longest = 0;
-  days.forEach((d, i) => (longest = Math.max(longest, (run = d - 1 === days[i - 1] ? run + 1 : 1))));
-  return { current: now - days.at(-1) <= 1 ? run : 0, longest, today: days.at(-1) === now };
+  const now = Date.parse(today) / 86400000, runs = readingRuns(books, today), last = runs.at(-1);
+  return { current: now - last?.day <= 1 ? last.run : 0, longest: Math.max(0, ...runs.map((r) => r.run)), today: last?.day === now };
+}
+
+// Each day with reading up to today, and how many days in a row that makes: [{ day, run }]. Days are counted from 1970.
+function readingRuns(books, today) {
+  const dates = books.flatMap((b) => b.reads.flatMap((r) => [...r.log.filter((e) => e.p > 0).map((e) => e.d), ...(r.end ? [r.end] : [])]));
+  const days = [...new Set(dates.filter((d) => d <= today))].map((d) => Date.parse(d) / 86400000).sort((a, b) => a - b);
+  let run = 0;
+  return days.map((day, i) => ({ day, run: (run = day - 1 === days[i - 1] ? run + 1 : 1) }));
+}
+
+// What earns decorations, for each shelf of shelves(): its books, its pages, the most books finished in one month,
+// and the longest streak. A streak that began the year before counts in full in the new year.
+export function yearFeats(books, thisYear, today) {
+  const runs = readingRuns(books, today).map((r) => ({ ...r, year: new Date(r.day * 86400000).getUTCFullYear() }));
+  return shelves(books, thisYear).map(({ year, items }) => {
+    const months = {};
+    for (const { read } of items) if (read) months[read.end.slice(0, 7)] = (months[read.end.slice(0, 7)] ?? 0) + 1;
+    return {
+      year, books: items.length, pages: items.reduce((n, x) => n + (x.book.pages ?? 0), 0),
+      month: Math.max(0, ...Object.values(months)), streak: Math.max(0, ...runs.filter((r) => r.year === year).map((r) => r.run)),
+    };
+  });
 }
 
 // What the statistics page shows for one year, or for all years if `year` is null.
