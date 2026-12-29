@@ -177,6 +177,15 @@ const dayNumber = () => Math.floor(Date.parse(today()) / 86400000);
 const catPlaces = (n) => placeCats(n, dayNumber(), night()).map((p) => ({ ...p, tops: p.tops.map((c) => walked[c] ?? c), beside: walked[p.beside] ?? p.beside }));
 const bookcase = (inside, year, cats, got = []) => `<div class="case">${decorate(year + dayNumber(), got, seasonOf(today()), cats, night())}<ul>${inside}${plant(seasonOf(today()))}</ul></div>`;
 const spines = (items, year) => arrange(items, (b) => look(b).width).map((pile) => (pile.length > 1 ? `<li class="lying">${pile.map((x) => spine(x.book, x.read, true)).join('')}</li>` : `<li>${spine(pile[0].book, pile[0].read)}</li>`)).join('') + (items.length > 2 ? bookend(year) : '');
+// A book in progress lies open on a book stand. The pages already read pile up on the left, and the bookmark is between
+// them and the others.
+function stand(b) {
+  const pages = progress(b), { percent } = pages, l = look(b);
+  return `<li class="reading"><button class="stand" data-open="${esc(b.id)}" aria-label="En cours : ${esc(b.title)}, ${place(b)}" style="--c:${l.c};--read:${(1 + percent * 0.09).toFixed(1)}px;--left:${(10 - percent * 0.09).toFixed(1)}px">
+    <span class="open"><span class="page">${cover(b)}</span><span class="page"><b>${percent}&nbsp;%</b>${b.pages && pages.of === b.pages ? `<small>Page ${pages.p}<br>sur ${pages.of}</small>` : ''}</span><i class="ribbon"></i></span>${STAND}</button></li>`;
+}
+const STAND = '<svg viewBox="0 0 150 46" aria-hidden="true"><path d="M68 0h14v36H68z" fill="#a86d35"/><path d="M34 46q3-14 34-14h14q31 0 34 14z" fill="#c98b4e"/><path d="M8 3h134q4 0 4 5t-4 5H8q-4 0-4-5t4-5z" fill="#dba266"/><path d="M8 9.5h135q-1 3.5-4 3.5H8q-2 0-3-3.5z" fill="#a86d35"/></svg>';
+const inProgress = () => by('reading').sort((a, b) => (openRead(b)?.log.at(-1)?.d ?? openRead(b)?.start ?? '').localeCompare(openRead(a)?.log.at(-1)?.d ?? openRead(a)?.start ?? ''));
 const feats = () => yearFeats([...books.values()], new Date().getFullYear(), today());
 // Every decoration earned, on all shelves.
 const rewards = () => feats().flatMap((f) => earned(f).map((r) => ({ ...r, year: f.year, key: `${f.year} ${r.id}` })));
@@ -188,7 +197,7 @@ function tidy() {
   document.documentElement.toggleAttribute('data-night', night());
   const ends = [...document.querySelectorAll('.bookend, .plant')];
   for (const p of ends) p.classList.remove('off');
-  for (const p of ends) p.classList.toggle('off', p.offsetTop > [...p.parentElement.children].findLast((x) => !ends.includes(x)).offsetTop + 20);
+  for (const p of ends) p.classList.toggle('off', p.offsetTop > [...p.parentElement.children].findLast((x) => !ends.includes(x) && !(p.matches('.bookend') && x.matches('.reading'))).offsetTop + 20);
   for (const c of document.querySelectorAll('.beside')) {
     const shelf = c.parentElement, plant = $('.plant', shelf), end = plant.offsetLeft + plant.offsetWidth;
     const out = shelf.getBoundingClientRect().right + 116 > shelf.parentElement.getBoundingClientRect().right;
@@ -246,15 +255,15 @@ const place = (b) => {
 
 const VIEWS = {
   read() {
-    const list = shelves([...books.values()], new Date().getFullYear()), all = feats(), cats = catPlaces(list.length);
+    const thisYear = new Date().getFullYear(), list = shelves([...books.values()], thisYear), all = feats(), cats = catPlaces(list.length);
     return list.map(({ year, items }, i) => {
-      const { pages } = all[i], got = earned(all[i]).map((r) => r.id);
+      const { pages } = all[i], got = earned(all[i]).map((r) => r.id), stands = year === thisYear ? inProgress().map(stand).join('') : '';
       return `<section class="year"><div class="info"><h2${year ? '' : ' class="long"'}>${year ?? 'Année inconnue'}</h2><p>${many(items.length, 'livre')}</p>${pages ? `<p>${many(pages, 'page')}</p>` : ''}${year ? '' : '<p class="soft">Ouvre un livre pour ajouter la date à laquelle tu l’as terminé.</p>'}${year ? `<button class="link" data-rewards="${year}">${got.length} sur ${many(REWARDS.length, 'décoration')}</button>` : ''}</div>
-      ${bookcase(items.length ? spines(items, year ?? 0) : `<li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>`, year ?? 0, cats[i], got)}</section>`;
+      ${bookcase(spines(items, year ?? 0) + stands || `<li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>`, year ?? 0, cats[i], got)}</section>`;
     }).join('');
   },
   reading() {
-    const list = by('reading').sort((a, b) => (openRead(b)?.log.at(-1)?.d ?? openRead(b)?.start ?? '').localeCompare(openRead(a)?.log.at(-1)?.d ?? openRead(a)?.start ?? ''));
+    const list = inProgress();
     if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
     return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}
       <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
