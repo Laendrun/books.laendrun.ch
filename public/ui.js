@@ -518,7 +518,7 @@ function details(b) {
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack"><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
     <datalist id="all-series">${seriesNames([...books.values()]).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>${siblings(b)}</section>
-  <section class="stack"><h3>Couleurs sur l’étagère</h3><div class="paint"><div inert>${bookcase([{ book: b }], '')}</div><div class="stack">${palette(b, 'colour', 'Dos', SPINES)}${palette(b, 'ink', 'Titre', INKS)}</div></div></section>
+  <section class="stack"><h3>Couleurs sur l’étagère</h3><div class="paint"><div inert><div class="case"><ul>${spine(b)}</ul></div></div><div class="stack">${palette(b, 'colour', 'Dos', SPINES)}${palette(b, 'ink', 'Titre', INKS)}</div></div></section>
   <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
   if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
 }
