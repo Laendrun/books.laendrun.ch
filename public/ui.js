@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, newBook, openRead, parseIsbn, placeholder, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
+import { FACTS, LANGS, STATUSES, cleanBook, fillMissing, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, placeholder, progress, seriesNames, shelves, splitKnown, withProgress, withStatus } from './books.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
@@ -182,15 +182,22 @@ const VIEWS = {
   reading() {
     const list = by('reading').sort((a, b) => (openRead(b)?.log.at(-1)?.d ?? openRead(b)?.start ?? '').localeCompare(openRead(a)?.log.at(-1)?.d ?? openRead(a)?.start ?? ''));
     if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
-    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>
+    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}
       <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
   },
   toread() {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
     if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
-    return `<ul class="pile">${list.map((b) => `<li>${cover(b)}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
+    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
+    const names = seriesNames(list), alone = list.filter((b) => !b.series);
+    if (!names.length) return pile(list);
+    return names.map((name) => {
+      const all = inSeries([...books.values()], name), n = (s) => all.filter((b) => b.status === s).length;
+      return `<section class="group"><h2>${esc(name)}</h2><p class="soft">${[`${n('toread')} à lire`, n('reading') && `${n('reading')} en cours`, n('read') && many(n('read'), 'lu')].filter(Boolean).join(', ')}</p>${pile(all.filter((b) => b.status === 'toread'))}</section>`;
+    }).join('') + (alone.length ? `<section class="group"><h2>Hors série</h2>${pile(alone)}</section>` : '');
   },
 };
+const tome = (b) => (b.series ? `${b.series}${b.volume != null ? `, tome ${decimal(b.volume)}` : ''}` : '');
 const by = (status) => [...books.values()].filter((b) => b.status === status);
 const empty = (title, hint) => `<div class="empty"><h2>${title}</h2><p>${hint}</p>${books.size ? '' : '<p>Tu viens de StoryGraph ? Importe tes livres depuis Compte.</p>'}</div>`;
 const stepper = (b, where) => `<form class="step" data-progress="${esc(b.id)}"><input id="${where}-${esc(b.id)}" name="p" type="number" inputmode="numeric" min="0" max="${b.pages ?? 100}" required placeholder="${b.pages ? 'Page' : '%'}" aria-label="${b.pages ? 'Page où tu en es' : 'Pourcentage lu'}"><button class="main">Enregistrer</button><button type="button" data-status="read" data-id="${esc(b.id)}">Terminé</button></form>`;
@@ -238,7 +245,7 @@ function results() {
   const q = $('#q').value.trim();
   const isbn = parseIsbn(q);
   const words = q.toLowerCase().split(/\s+/);
-  const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words.every((w) => `${b.title} ${b.authors} ${b.isbn}`.toLowerCase().includes(w))));
+  const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words.every((w) => `${b.title} ${b.authors} ${b.isbn} ${b.series ?? ''}`.toLowerCase().includes(w))));
   const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}</p></div></li>`).join('');
   let html = '';
   if (own) html = `<h2>${isbn ? 'Tu as déjà ce livre' : 'Dans tes livres'}</h2><ul class="cards">${own}</ul>`;
@@ -310,7 +317,7 @@ function details(b) {
   const openEdit = d.dataset.id === b.id && $('details', d)?.open;
   d.dataset.id = b.id;
   const open = openRead(b);
-  const facts = [['Pages', b.pages], ['Parution', b.published], ['ISBN', b.isbn], ['Ajouté le', b.added && nice(b.added)]].filter((f) => f[1]);
+  const facts = [['Série', tome(b)], ['Pages', b.pages], ['Parution', b.published], ['ISBN', b.isbn], ['Ajouté le', b.added && nice(b.added)]].filter((f) => f[1]);
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button>
   <div class="hero">${cover(b)}<div class="in"><h2>${esc(b.title)}</h2><p class="soft">${esc(b.authors)}</p><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
     <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}">${v}</button>`).join('')}</div></div>
@@ -320,8 +327,17 @@ function details(b) {
     ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
   <section class="stack"><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
+  <section class="stack"><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
+    <datalist id="all-series">${seriesNames([...books.values()]).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>${siblings(b)}</section>
   <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
   if (focus >= 0) stops(d)[focus]?.focus({ preventScroll: true });
+}
+
+// The other books of the same series, in order.
+function siblings(b) {
+  const list = b.series ? inSeries([...books.values()], b.series) : [];
+  if (list.length < 2) return '';
+  return `<ul class="log">${list.map((x) => `<li><span>${x.volume == null ? '' : `${decimal(x.volume)}. `}${x.id === b.id ? `<b>${esc(x.title)}</b>` : `<button class="link" data-open="${esc(x.id)}">${esc(x.title)}</button>`}</span><span>${STATUSES[x.status]}</span></li>`).join('')}</ul>`;
 }
 
 const fields = (b) => `<form class="fields" data-fields novalidate>
@@ -583,6 +599,13 @@ document.addEventListener('change', (e) => {
   const { value } = el;
   if (el.id === 'rating') edit(id, (b) => void (b.rating = value ? +value : null));
   if (el.id === 'notes') edit(id, (b) => void (b.notes = value));
+  if (el.id === 'series') {
+    const name = value.trim();
+    // An existing name typed with other capitals stays one series.
+    const known = seriesNames([...books.values()].filter((b) => b.id !== id)).find((s) => s.toLowerCase() === name.toLowerCase());
+    edit(id, (b) => void Object.assign(b, { series: known ?? name, volume: name ? b.volume : null }), name ? 'Série enregistrée' : 'Retiré de la série');
+  }
+  if (el.id === 'volume') edit(id, (b) => void (b.volume = value.trim()), 'Tome enregistré');
   if (el.dataset.read) {
     // Browsers report a change for each digit typed in a date. So a typed date is saved on leaving the
     // field or pressing Enter, and a date picked in the calendar after a short pause.
@@ -637,7 +660,7 @@ function peek(el) {
   box.hidden = !b;
   if (!b) return;
   const read = b.reads.find((r) => r.end && r.end === el.dataset.end);
-  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p><p class="soft">${dates(read)}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
+  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
   const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   box.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2))}px`;
   box.style.top = `${r.top - h - 18 > 8 ? r.top - h - 18 : r.bottom + 12}px`;

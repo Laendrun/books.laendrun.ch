@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { cleanBook, fromStoryGraph, newBook, openRead, parseIsbn, progress, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
+import { cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, seriesNames, shelves, splitKnown, withProgress, withStatus } from '../public/books.js';
 
 const secret = (c) => c.repeat(64);
 function app(extra) {
@@ -294,4 +294,23 @@ test('search in one language', async () => {
   assert.equal((await a('search?q=harry%20potter&lang=fr')).books.length, 2);
   assert.equal((await a('search?q=harry%20potter&lang=en')).books.length, 1);
   assert.equal((await a('search?q=harry%20potter&lang=xx')).status, 400);
+});
+
+test('series', async () => {
+  const mk = (title, series, volume) => cleanBook(newBook({ title, series, volume }, '2026-01-01'));
+  const list = [mk('Dix', 'Harry Hole', 10), mk('Z', 'Harry Hole', null), mk('Deux', 'harry hole ', '2'), mk('A', 'Harry Hole', null), mk('Entre', 'Harry Hole', '2,5'), mk('Seul', '', null), mk('Autre', 'Émile', 1)];
+  assert.deepEqual(inSeries(list, 'HARRY HOLE').map((b) => b.title), ['Deux', 'Entre', 'Dix', 'A', 'Z']);
+  assert.equal(seriesNames(list).length, 2);
+  assert.equal(seriesNames(list)[0], 'Émile');
+  for (const bad of ['abc', -1, 2.33, 1e6]) assert.throws(() => mk('x', 's', bad), /tome/);
+  // Books saved before series existed.
+  const { series, volume, ...old } = newBook({ title: 'Ancien' }, '2026-01-01');
+  assert.deepEqual([cleanBook(old).series, cleanBook(old).volume, seriesNames([old]), inSeries([old], 'x')], ['', null, [], []]);
+
+  const { browser } = app();
+  const a = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await a('books', { books: [list[0]].map((b) => ({ ...b, rev: 0 })) });
+  const [b] = (await a('books')).books;
+  assert.deepEqual([b.series, b.volume], ['Harry Hole', 10]);
 });

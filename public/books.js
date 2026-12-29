@@ -62,6 +62,8 @@ export function cleanBook(b) {
   if (pages !== null && !(Number.isInteger(pages) && pages > 0 && pages <= 20000)) fail('Le nombre de pages doit être un nombre entier, 20 000 au maximum.');
   const rating = b.rating == null || b.rating === '' ? null : Number(b.rating);
   if (rating !== null && !(rating > 0 && rating <= 5 && Number.isInteger(rating * 4))) fail('La note doit être comprise entre 0,25 et 5.');
+  const volume = b.volume == null || b.volume === '' ? null : Number(String(b.volume).replace(',', '.'));
+  if (volume !== null && !(volume >= 0 && volume <= 9999 && Number.isInteger(volume * 4))) fail('Le tome doit être un nombre, comme 3 ou 2,5.');
   if (b.isbn && !parseIsbn(b.isbn)) fail('Cet ISBN n’est pas valide.');
   const cover = text(b.cover, 'couverture', 500);
   if (cover && !/^https:\/\/[^\s"'<>\\]+$/.test(cover)) fail('La couverture doit être une adresse https://.');
@@ -86,6 +88,8 @@ export function cleanBook(b) {
     published: text(b.published, 'parution', 40),
     cover,
     manual: FACTS.filter((k) => Array.isArray(b.manual) && b.manual.includes(k)),
+    series: text(b.series, 'série', 200),
+    volume,
     status: b.status,
     rating,
     notes: text(b.notes, 'notes', 10000),
@@ -95,7 +99,7 @@ export function cleanBook(b) {
 }
 
 export const newBook = (fields, today) => ({
-  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [],
+  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [], series: '', volume: null,
   status: 'toread', rating: null, notes: '', added: today, reads: [], ...fields,
 });
 
@@ -153,6 +157,15 @@ export function shelves(books, thisYear) {
   if (undated.length) list.push({ year: null, items: undated.sort((a, b) => a.book.title.localeCompare(b.book.title, 'fr')) });
   return list;
 }
+
+const sameSeries = (name) => name.trim().toLowerCase();
+
+// The books of a series in reading order. Books without a number come last.
+export const inSeries = (books, name) => books.filter((b) => b.series && sameSeries(b.series) === sameSeries(name))
+  .sort((a, b) => (a.volume ?? Infinity) - (b.volume ?? Infinity) || a.title.localeCompare(b.title, 'fr')); // two books without a number give NaN, so their titles decide
+
+// The names of all series, once each, in alphabetical order.
+export const seriesNames = (books) => [...new Map(books.filter((b) => b.series).map((b) => [sameSeries(b.series), b.series])).values()].sort((a, b) => a.localeCompare(b, 'fr'));
 
 export function parseCsv(input) {
   const s = input.replace(/^\ufeff/, '');

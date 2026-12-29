@@ -1,6 +1,6 @@
 # Bookshelf
 
-A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. The site is in French.
+A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. Books can belong to a series, and the list of books to read is grouped by series. The site is in French.
 
 Each person has an account. Books are stored in the database under that account, not in the browser.
 
