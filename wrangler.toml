@@ -27,3 +27,4 @@ simple = { limit = 10, period = 60 }
 name = "LOOKUP_LIMIT"
 namespace_id = "1102"
 simple = { limit = 30, period = 60 }
+
