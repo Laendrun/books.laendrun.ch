@@ -2,7 +2,7 @@
 import { handleApi } from './src/api.js';
 import { pickBest } from './src/lookup.js';
 import { wrap } from './src/wrap.js';
-import { newBook } from './books.js';
+import { inLang, newBook } from './books.js';
 
 const schema = await (await fetch('schema.sql.txt')).text();
 const SQL = await initSqlJs();
@@ -25,7 +25,7 @@ const CATALOGUE = {
 };
 const ctx = {
   db, demo: true, invite: 'demo', address: 'demo', token: null, allow: async () => true, onSession: (t) => (ctx.token = t),
-  search: async (text) => pickBest(text, Object.entries(CATALOGUE).map(([isbn, b]) => ({ isbn, cover: '', ...b }))),
+  search: async (text, lang) => pickBest(text, Object.entries(CATALOGUE).filter(([isbn]) => inLang(lang, isbn)).map(([isbn, b]) => ({ isbn, cover: '', ...b }))),
   lookup: async (isbns) => Object.fromEntries(isbns.filter((i) => CATALOGUE[i]).map((i) => [i, { isbn: i, cover: '', ...CATALOGUE[i] }])),
 };
 globalThis.demoFetch = (path, init = {}) => handleApi(new Request(new URL('/api/' + path, 'https://demo.invalid'), init), ctx);

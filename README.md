@@ -29,7 +29,7 @@ ISBNs are looked up in Open Library, which is free and needs no key. Google Book
 
     npx wrangler@4 secret put GOOGLE_BOOKS_KEY
 
-Searching by title or author asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed.
+Searching by title or author asks Open Library and, with a key, Google Books. Only editions with an ISBN are listed. The language filter uses what the catalogues say about each edition, or else the start of its ISBN.
 
 ## Nightly job
 

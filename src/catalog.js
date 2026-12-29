@@ -14,7 +14,7 @@ export async function findKnown(db, text) {
   const words = text.split(/\s+/).filter(Boolean).slice(0, 8);
   const { results } = await db.prepare(
     `SELECT * FROM catalogue c WHERE title <> '' AND NOT EXISTS (
-       SELECT 1 FROM json_each(?) w WHERE instr(lower(c.title || ' ' || c.authors), lower(w.value)) = 0) LIMIT 15`,
+       SELECT 1 FROM json_each(?) w WHERE instr(lower(c.title || ' ' || c.authors), lower(w.value)) = 0) LIMIT 60`,
   ).bind(JSON.stringify(words)).all();
   return results.map(({ checked, ...b }) => b);
 }

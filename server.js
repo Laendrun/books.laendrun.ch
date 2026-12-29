@@ -18,7 +18,7 @@ const ctx = {
   address: 'local',
   allow: async () => true,
   lookup: (isbns) => lookup(isbns, { googleKey: process.env.GOOGLE_BOOKS_KEY }),
-  search: (text) => searchBooks(text, { googleKey: process.env.GOOGLE_BOOKS_KEY }),
+  search: (text, lang) => searchBooks(text, { lang, googleKey: process.env.GOOGLE_BOOKS_KEY }),
 };
 if (!ctx.invite) console.warn('INVITE_CODE is not set, so nobody can create an account.');
 
