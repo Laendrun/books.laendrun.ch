@@ -11,7 +11,7 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
   let failed = null;
   try {
     const res = await get(`${OL}?format=json&jscmd=data&bibkeys=${isbns.map((i) => `ISBN:${i}`).join(',')}`, { headers: { 'user-agent': 'Bookshelf (personal reading tracker)' }, signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(`Open Library answered ${res.status}`);
+    if (!res.ok) throw new Error(`Open Library a répondu ${res.status}`);
     const data = await res.json();
     for (const isbn of isbns) {
       const b = data[`ISBN:${isbn}`];
@@ -32,8 +32,16 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
   if (googleKey) {
     await Promise.all(isbns.filter((i) => !found[i]?.cover || !found[i]?.pages).map(async (isbn) => {
       try {
-        const res = await get(`${GOOGLE}?q=isbn:${isbn}&key=${encodeURIComponent(googleKey)}`, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok) throw new Error(`Google Books answered ${res.status}`);
+        // `country` is needed because Google can't always tell where a Cloudflare server is, and then refuses.
+        const ask = () => get(`${GOOGLE}?q=isbn:${isbn}&country=CH&key=${encodeURIComponent(googleKey)}`, { signal: AbortSignal.timeout(8000) });
+        let res = await ask();
+        if (res.status >= 500) res = await ask(); // short outages are common, and a second try often works
+        if (!res.ok) {
+          const { error } = await res.json().catch(() => ({}));
+          console.error('Google Books', res.status, error?.message);
+          const reason = error?.details?.find((d) => d.reason)?.reason ?? error?.errors?.[0]?.reason;
+          throw new Error(`Google Books a répondu ${res.status}${reason ? ` (${reason})` : ''}`);
+        }
         const v = (await res.json()).items?.find((x) => x.volumeInfo?.industryIdentifiers?.some((i) => i.identifier === isbn))?.volumeInfo;
         if (!v?.title) return;
         const had = found[isbn];
@@ -51,6 +59,10 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
     }));
   }
   // An outage must not look like "this book doesn't exist".
-  if (failed && !Object.keys(found).length) throw Object.assign(new Error('Le catalogue de livres ne répond pas. Réessaie dans une minute, ou ajoute le livre à la main.'), { status: 502 });
+  if (failed && !Object.keys(found).length) {
+    console.error(failed);
+    const why = / a répondu /.test(failed.message) ? failed.message : 'Un catalogue de livres ne répond pas';
+    throw Object.assign(new Error(`${why}. Réessaie dans une minute, ou ajoute le livre à la main.`), { status: 502 });
+  }
   return found;
 }
