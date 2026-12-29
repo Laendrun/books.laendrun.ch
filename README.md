@@ -6,6 +6,8 @@ The statistics page shows the books and pages read per month or per year, the mo
 
 Three cats live around the shelves and change places every day. Each year can also earn 12 decorations for its shelf, from the books and pages read that year, the most books finished in one month, and the longest streak. They are worked out from the books, so nothing extra is stored. The list is `REWARDS` in `public/decor.js`, where the thresholds can be changed.
 
+Tap a cat to stroke it: it purrs, rolls over or changes places with another cat. The shelves and the cats' hats follow the seasons, whose dates are `SEASONS` in `public/decor.js`. The names that screen readers say for the cats are `called` in `COATS`.
+
 Each person has an account. Books are stored in the database under that account, not in the browser.
 
 ## Put it on Cloudflare (Workers and D1)
