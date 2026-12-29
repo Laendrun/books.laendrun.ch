@@ -21,3 +21,14 @@ CREATE TABLE IF NOT EXISTS books (
   updated TEXT NOT NULL,
   PRIMARY KEY (user_id, id)
 );
+-- What is known about each ISBN, shared by all accounts. Never holds who has a book, nor notes, ratings or dates.
+-- `checked` is when the nightly job last searched for it.
+CREATE TABLE IF NOT EXISTS catalogue (
+  isbn TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  authors TEXT NOT NULL,
+  pages INTEGER,
+  published TEXT NOT NULL,
+  cover TEXT NOT NULL,
+  checked TEXT
+);

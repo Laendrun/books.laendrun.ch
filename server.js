@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from './src/api.js';
-import { lookup } from './src/lookup.js';
+import { complete } from './src/catalog.js';
+import { lookup, lookupBnf, searchBooks } from './src/lookup.js';
 import { wrap } from './src/wrap.js';
 
 const here = (path) => new URL(path, import.meta.url);
@@ -17,8 +18,12 @@ const ctx = {
   address: 'local',
   allow: async () => true,
   lookup: (isbns) => lookup(isbns, { googleKey: process.env.GOOGLE_BOOKS_KEY }),
+  search: (text) => searchBooks(text, { googleKey: process.env.GOOGLE_BOOKS_KEY }),
 };
 if (!ctx.invite) console.warn('INVITE_CODE is not set, so nobody can create an account.');
+
+// Completes books once an hour. On Cloudflare this runs at night instead.
+setInterval(() => complete({ ...ctx, lookupBnf }).catch(console.error), 3_600_000);
 
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', json: 'application/json' };
 const headers = Object.fromEntries(

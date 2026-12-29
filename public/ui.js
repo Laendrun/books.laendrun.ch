@@ -13,6 +13,7 @@ const many = (n, one, more = `${one}s`) => `${count(n)} ${n < 2 ? one : more}`;
 
 let books = new Map();
 let me = null;
+let titles = null; // the result of the last title search: { q, state: 'wait' | 'ok' | 'error', books, message }
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -175,13 +176,13 @@ const VIEWS = {
   },
   reading() {
     const list = by('reading').sort((a, b) => (openRead(b)?.log.at(-1)?.d ?? openRead(b)?.start ?? '').localeCompare(openRead(a)?.log.at(-1)?.d ?? openRead(a)?.start ?? ''));
-    if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou tape un ISBN ci-dessus.');
+    if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
     return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>
       <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
   },
   toread() {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
-    if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus l’ISBN qui se trouve au dos d’un livre pour l’ajouter.');
+    if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
     return `<ul class="pile">${list.map((b) => `<li>${cover(b)}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
   },
 };
@@ -204,6 +205,29 @@ function redraw() {
 
 // ---------- Search and adding ----------
 
+// The books found by title in the online catalogues, or the button that starts that search.
+function others(q) {
+  if (titles?.q !== q) return q.length < 3 ? '<p>Tape au moins 3 lettres.</p>' : `<div class="acts"><button class="main" data-titles>Chercher « ${esc(q)} » dans les catalogues</button></div>`;
+  if (titles.state === 'wait') return '<p>Recherche dans les catalogues…</p>';
+  if (titles.state === 'error') return `<h2>La recherche n’a pas fonctionné</h2><p>${esc(titles.message)}</p>`;
+  if (!titles.books.length) return '<h2>Aucun livre trouvé dans les catalogues</h2><p>Essaie avec moins de mots, avec le nom de l’auteur, ou avec l’ISBN.</p>';
+  const have = new Set([...books.values()].map((b) => b.isbn));
+  return `<h2>Dans les catalogues</h2><ul class="cards">${titles.books.map((b, i) => `<li class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${i}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
+}
+
+async function searchTitles() {
+  const q = $('#q').value.trim();
+  if (q.length < 3 || parseIsbn(q) || (titles?.q === q && titles.state !== 'error')) return;
+  const mine = (titles = { q, state: 'wait' });
+  redraw();
+  try {
+    Object.assign(mine, { state: 'ok', books: (await api(`search?q=${encodeURIComponent(q)}`)).books });
+  } catch (err) {
+    Object.assign(mine, { state: 'error', message: err.message });
+  }
+  if (titles === mine) redraw();
+}
+
 function results() {
   const q = $('#q').value.trim();
   const isbn = parseIsbn(q);
@@ -221,8 +245,8 @@ function results() {
     if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Ajoute-le avec son ISBN seul, et la Bibliothèque nationale de France sera consultée la nuit prochaine pour le compléter. Tu peux aussi l’ajouter à la main.</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}">${v}</button>`).join('')}</div>`;
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
   } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
-  else html = `<h2>Aucun de tes livres ne correspond</h2><p>Pour ajouter un nouveau livre, tape son ISBN. Il se trouve au dos, près du code-barres.</p>`;
-  if (!own && found?.state !== 'wait' && !(found?.state === 'ok' && isbn)) html += '<div class="acts"><button data-manual>Ajouter un livre à la main</button></div>';
+  if (!isbn && !/^[\d\s-]{9,}[\dx]?$/i.test(q)) html += others(q);
+  if (!own && found?.state !== 'wait' && !(found?.state === 'ok' && isbn) && (isbn || titles?.q !== q || titles.state !== 'wait')) html += '<div class="acts"><button data-manual>Ajouter un livre à la main</button></div>';
   return `<div class="found">${html}</div>`;
 }
 
@@ -250,7 +274,7 @@ async function add(book, status) {
   const b = withStatus(book, status, today());
   if (!(await save(b, status === 'read' ? `Ajouté à ${today().slice(0, 4)}. Change la date si tu l’as lu avant.` : `Ajouté dans « ${STATUSES[status]} »`))) return;
   $('#q').value = '';
-  found = null;
+  found = titles = null;
   if (status === 'read') show(b.id);
   if (view() === status) redraw();
   else location.hash = status;
@@ -437,7 +461,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
   if ($('#book').contains(form)) document.activeElement.blur();
-  if (form.id === 'find') return void search();
+  if (form.id === 'find') return void (search(), searchTitles());
   if (form.dataset.progress) {
     const p = +new FormData(form).get('p');
     const finished = (b) => p >= (b.pages ?? 100);
@@ -502,7 +526,9 @@ document.addEventListener('click', async (e) => {
   else if (s.mode) gate(s.mode);
   else if (s.status) {
     if (books.get(s.id).status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`));
-  } else if (s.add) await add(found.book ?? newBook({ isbn: found.isbn, title: placeholder(found.isbn) }, today()), s.add);
+  } else if ('titles' in s) await searchTitles();
+  else if (s.pick) await add(newBook(titles.books[s.pick], today()), s.add);
+  else if (s.add) await add(found.book ?? newBook({ isbn: found.isbn, title: placeholder(found.isbn) }, today()), s.add);
   else if ('manual' in s) manual();
   else if ('remove' in s) await inTurn(() => remove(id));
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');

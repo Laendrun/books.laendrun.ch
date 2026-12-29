@@ -1,6 +1,7 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
-import { cleanBook, parseIsbn } from '../public/books.js';
-import { known, learn, share } from './catalog.js';
+import { FACTS, cleanBook, parseIsbn } from '../public/books.js';
+import { findKnown, known, learn, share } from './catalog.js';
+import { pickBest } from './lookup.js';
 
 const MAX_BOOKS = 5000; // for each account
 const SESSION_DAYS = 400; // the longest that browsers keep a cookie
@@ -217,6 +218,22 @@ async function route(request, ctx) {
       found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '' };
     }
     return json({ found });
+  }
+
+  if (call === 'GET search') {
+    const text = (url.searchParams.get('q') ?? '').trim().replace(/\s+/g, ' ');
+    if (text.length < 3 || text.length > 150) fail(400, 'Tape au moins 3 caractères.');
+    await limit('lookup', user.id);
+    // What people here entered comes first, and corrects what the catalogues say about the same ISBN.
+    const own = await findKnown(db, text);
+    let news = [];
+    try {
+      news = await ctx.search(text);
+    } catch (err) {
+      if (!own.length) throw err;
+    }
+    const table = await known(db, news.map((b) => b.isbn));
+    return json({ books: pickBest(text, [...own, ...news.map((b) => ({ ...b, ...Object.fromEntries(FACTS.filter((k) => table[b.isbn]?.[k]).map((k) => [k, table[b.isbn][k]])) }))]) });
   }
 
   fail(404, 'Il n’y a rien ici.');
