@@ -1,6 +1,6 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
 import { cleanBook, parseIsbn } from '../public/books.js';
-import { known, learn, share } from './catalogue.js';
+import { known, learn, share } from './catalog.js';
 
 const MAX_BOOKS = 5000; // for each account
 const SESSION_DAYS = 400; // the longest that browsers keep a cookie

@@ -1,6 +1,6 @@
 // Cloudflare Workers entry point. Static files in public/ are served by the assets binding.
 import { handleApi } from './src/api.js';
-import { complete } from './src/catalogue.js';
+import { complete } from './src/catalog.js';
 import { lookup, lookupBnf } from './src/lookup.js';
 
 export default {
