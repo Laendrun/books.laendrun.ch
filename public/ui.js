@@ -1,0 +1,562 @@
+import { STATUSES, cleanBook, fromStoryGraph, newBook, openRead, parseIsbn, progress, shelves, splitKnown, withProgress, withStatus } from './books.js';
+
+const $ = (s, root = document) => root.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt()};`);
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const nice = (day) => new Date(`${day}T12:00:00`).toLocaleDateString('fr-CH', { day: 'numeric', month: 'short', year: 'numeric' });
+const count = (n) => n.toLocaleString('fr-FR');
+const decimal = (n) => String(n).replace('.', ',');
+const many = (n, one, more = `${one}s`) => `${count(n)} ${n < 2 ? one : more}`;
+
+let books = new Map();
+let me = null;
+let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
+
+// ---------- Server ----------
+
+const send = globalThis.demoFetch ?? ((path, init) => fetch(`api/${path}`, init));
+async function api(path, data, method = data ? 'POST' : 'GET') {
+  let res;
+  try {
+    res = await send(path, { method, ...(data && { body: JSON.stringify(data), headers: { 'content-type': 'application/json' } }) });
+  } catch {
+    throw new Error('Pas de connexion, donc rien n’a été enregistré. Réessaie une fois en ligne.');
+  }
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && me) (me = null), books.clear(), closeAll(), gate();
+    throw new Error(answer.error ?? `Le serveur a répondu ${res.status}.`);
+  }
+  return answer;
+}
+
+// The password itself never leaves the browser. The server only sees the result of this slow hash.
+async function secretFor(name, password) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+  const salt = new TextEncoder().encode(`bookshelf:${name.trim().toLowerCase()}`);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function load() {
+  books = new Map((await api('books')).books.map((b) => [b.id, b]));
+}
+
+async function saveAll(list) {
+  for (let i = 0; i < list.length; i += 100) {
+    const part = list.slice(i, i + 100);
+    const { saved, stale } = await api('books', { books: part });
+    for (const b of part) if (saved[b.id]) books.set(b.id, { ...b, rev: saved[b.id] });
+    if (stale.length) {
+      await load();
+      throw new Error('Ce livre a été modifié sur un autre appareil. La dernière version est maintenant affichée : refais ta modification.');
+    }
+  }
+}
+
+// Saves one book, then redraws. `said` is the message to show, with an Undo button.
+async function save(book, said) {
+  const before = books.get(book.id);
+  try {
+    await saveAll([{ ...cleanBook(book), rev: book.rev }]);
+    if (said) toast(said, before ? () => save({ ...before, rev: books.get(book.id).rev }) : () => remove(book.id, true));
+    return true;
+  } catch (err) {
+    toast(err.message);
+    return false;
+  } finally {
+    redraw();
+  }
+}
+
+async function remove(id, silent) {
+  const before = books.get(id);
+  try {
+    await api(`books/${id}`, null, 'DELETE');
+    books.delete(id);
+    if ($('#book').open) $('#book').close();
+    toast(silent ? 'Annulé' : `« ${before.title} » a été supprimé`, silent ? null : () => save({ ...before, rev: 0 }));
+  } catch (err) {
+    toast(err.message);
+  }
+  redraw();
+}
+
+let toastTimer;
+function toast(message, undo) {
+  const el = $('#toast');
+  // An open dialog blocks the rest of the page, so the message has to be inside it for Undo to work.
+  ($('dialog[open]') ?? document.body).append(el);
+  el.replaceChildren(message);
+  if (undo) {
+    const b = document.createElement('button');
+    b.textContent = 'Annuler';
+    b.onclick = () => (el.classList.remove('on'), undo());
+    el.append(b);
+  }
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), undo ? 8000 : 6000);
+}
+
+// ---------- Drawing books ----------
+
+const COLOURS = [['#1f3fbf', '#fff'], ['#c8102e', '#fff'], ['#f2c230', '#2a1020'], ['#0f6b5c', '#fff'], ['#f6efe2', '#2a1020'], ['#3a1a2e', '#f3a797'], ['#e8622c', '#2a1020'], ['#7b2d8b', '#fff'], ['#8ec5d6', '#2a1020'], ['#c9bd8f', '#2a1020'], ['#ef8fa8', '#2a1020']];
+// The look comes from the title, so a book looks the same every time.
+function look(b) {
+  let h = 2166136261;
+  for (const c of b.title + b.authors) h = Math.imul(h ^ c.charCodeAt(), 16777619) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+  const [c, t] = COLOURS[h % COLOURS.length];
+  return { c, t, font: (h >>> 8) % 3, band: (h >>> 12) % 4, height: Math.max(148 + ((h >>> 16) % 48), Math.min(200, 44 + b.title.length * 8)), width: Math.round(Math.min(62, Math.max(26, (b.pages ?? 280) / 11))) };
+}
+function spine(b, read) {
+  const l = look(b);
+  return `<li><button class="spine f${l.font} d${l.band}${l.width > 41 ? ' wide' : ''}" data-open="${esc(b.id)}" data-end="${esc(read?.end)}" aria-label="${esc(b.title)}${b.authors ? `, ${esc(b.authors)}` : ''}" style="--w:${l.width}px;--h:${l.height}px;--c:${l.c};--t:${l.t}"><i></i><span>${esc(b.title)}</span><i></i></button></li>`;
+}
+function cover(b) {
+  const l = look(b);
+  return `<div class="cover" style="--c:${l.c};--t:${l.t}"><div aria-hidden="true">${esc(b.title)}<small>${esc(b.authors)}</small></div>${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</div>`;
+}
+// A cover that doesn't load, or a one-pixel placeholder, leaves the drawn cover visible.
+document.addEventListener('error', (e) => e.target.matches?.('.cover img') && e.target.remove(), true);
+document.addEventListener('load', (e) => e.target.matches?.('.cover img') && e.target.naturalWidth < 10 && e.target.remove(), true);
+
+const PLANT = '<li class="plant" aria-hidden="true"><svg viewBox="0 0 58 104"><g fill="none" stroke="#3f8f4f" stroke-width="9" stroke-linecap="round"><path d="M29 70C28 46 27 30 30 8"/><path d="M27 70C22 50 16 40 8 30"/><path d="M31 70c5-20 11-30 19-38" stroke="#5fb368"/><path d="M29 72c-6-10-13-14-22-16" stroke="#5fb368"/></g><path fill="#f6efe2" d="M10 66h38l-5 38H15z"/><path fill="#0002" d="M36 66h12l-5 38h-9z"/></svg></li>';
+const bookcase = (items) => `<div class="case"><ul>${items.map((x) => spine(x.book, x.read)).join('')}${PLANT}</ul></div>`;
+
+// The plant stands beside the last book. If it would need a shelf of its own, it is left out.
+function tidyPlants() {
+  for (const p of document.querySelectorAll('.plant')) {
+    p.classList.remove('off');
+    p.classList.toggle('off', p.offsetTop > p.previousElementSibling.offsetTop + 20);
+  }
+}
+addEventListener('resize', tidyPlants);
+
+const dates = (r) => (r?.end ? (r.start ? `Du ${nice(r.start)} au ${nice(r.end)}` : `Terminé le ${nice(r.end)}`) : r?.start ? `Commencé le ${nice(r.start)}` : '');
+const place = (b) => {
+  const { p, of, percent } = progress(b);
+  return b.pages && of === b.pages ? `Page ${p} sur ${of}, ${percent} %` : `${percent} %`;
+};
+
+// ---------- Views ----------
+
+const VIEWS = {
+  read() {
+    const list = shelves([...books.values()], new Date().getFullYear());
+    return list.map(({ year, items }) => {
+      const pages = items.reduce((n, x) => n + (x.book.pages ?? 0), 0);
+      return `<section class="year"><div class="info"><h2${year ? '' : ' class="long"'}>${year ?? 'Année inconnue'}</h2><p>${many(items.length, 'livre')}</p>${pages ? `<p>${many(pages, 'page')}</p>` : ''}${year ? '' : '<p class="soft">Ouvre un livre pour ajouter la date à laquelle tu l’as terminé.</p>'}</div>
+      ${items.length ? bookcase(items) : `<div class="case"><ul><li class="bare">Cette étagère se remplira avec les livres terminés en ${year}.</li>${PLANT}</ul></div>`}</section>`;
+    }).join('');
+  },
+  reading() {
+    const list = by('reading').sort((a, b) => (openRead(b)?.log.at(-1)?.d ?? openRead(b)?.start ?? '').localeCompare(openRead(a)?.log.at(-1)?.d ?? openRead(a)?.start ?? ''));
+    if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou tape un ISBN ci-dessus.');
+    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>
+      <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
+  },
+  toread() {
+    const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
+    if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus l’ISBN qui se trouve au dos d’un livre pour l’ajouter.');
+    return `<ul class="pile">${list.map((b) => `<li>${cover(b)}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
+  },
+};
+const by = (status) => [...books.values()].filter((b) => b.status === status);
+const empty = (title, hint) => `<div class="empty"><h2>${title}</h2><p>${hint}</p>${books.size ? '' : '<p>Tu viens de StoryGraph ? Importe tes livres depuis Compte.</p>'}</div>`;
+const stepper = (b, where) => `<form class="step" data-progress="${esc(b.id)}"><input id="${where}-${esc(b.id)}" name="p" type="number" inputmode="numeric" min="0" max="${b.pages ?? 100}" required placeholder="${b.pages ? 'Page' : '%'}" aria-label="${b.pages ? 'Page où tu en es' : 'Pourcentage lu'}"><button class="main">Enregistrer</button><button type="button" data-status="read" data-id="${esc(b.id)}">Terminé</button></form>`;
+
+const view = () => (Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'read');
+
+function redraw() {
+  if (!me) return;
+  $('#top').hidden = false;
+  document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === view() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  for (const s of Object.keys(STATUSES)) $(`#n-${s}`).textContent = by(s).length;
+  $('#main').innerHTML = $('#q').value.trim() ? results() : VIEWS[view()]();
+  tidyPlants();
+  $('#peek').hidden = true;
+  if ($('#book').open) details(books.get($('#book').dataset.id));
+}
+
+// ---------- Search and adding ----------
+
+function results() {
+  const q = $('#q').value.trim();
+  const isbn = parseIsbn(q);
+  const words = q.toLowerCase().split(/\s+/);
+  const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words.every((w) => `${b.title} ${b.authors} ${b.isbn}`.toLowerCase().includes(w))));
+  const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}</p></div></li>`).join('');
+  let html = '';
+  if (own) html = `<h2>${isbn ? 'Tu as déjà ce livre' : 'Dans tes livres'}</h2><ul class="cards">${own}</ul>`;
+  else if (isbn && found?.isbn === isbn) {
+    if (found.state === 'wait') html = '<p>Recherche de cet ISBN…</p>';
+    if (found.state === 'ok') {
+      const b = found.book;
+      html = `<h2>Ajouter ce livre</h2><div class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}"${k === 'toread' ? ' class="main"' : ''}>${v}</button>`).join('')}</div></div></div>`;
+    }
+    if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Il n’est pas dans le catalogue en ligne. Tu peux l’ajouter à la main.</p>`;
+    if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
+  } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
+  else html = `<h2>Aucun de tes livres ne correspond</h2><p>Pour ajouter un nouveau livre, tape son ISBN. Il se trouve au dos, près du code-barres.</p>`;
+  if (!own && found?.state !== 'wait' && !(found?.state === 'ok' && isbn)) html += '<div class="acts"><button data-manual>Ajouter un livre à la main</button></div>';
+  return `<div class="found">${html}</div>`;
+}
+
+let typing;
+async function search() {
+  redraw();
+  const isbn = parseIsbn($('#q').value);
+  clearTimeout(typing);
+  if (!isbn || found?.isbn === isbn || [...books.values()].some((b) => b.isbn === isbn)) return;
+  typing = setTimeout(async () => {
+    const mine = (found = { isbn, state: 'wait' });
+    redraw();
+    try {
+      const b = (await api(`lookup?isbn=${isbn}`)).found[isbn];
+      Object.assign(mine, b ? { state: 'ok', book: newBook({ ...b, title: b.title.slice(0, 300), authors: b.authors.slice(0, 300), published: b.published.slice(0, 40) }, today()) } : { state: 'none' });
+    } catch (err) {
+      Object.assign(mine, { state: 'error', message: err.message });
+    }
+    redraw();
+    if (mine.state === 'error') found = null; // so that typing it again tries again
+  }, 250);
+}
+
+async function add(book, status) {
+  const b = withStatus(book, status, today());
+  if (!(await save(b, status === 'read' ? `Ajouté à ${today().slice(0, 4)}. Change la date si tu l’as lu avant.` : `Ajouté dans « ${STATUSES[status]} »`))) return;
+  $('#q').value = '';
+  found = null;
+  if (status === 'read') show(b.id);
+  if (view() === status) redraw();
+  else location.hash = status;
+}
+
+// ---------- Book details ----------
+
+function show(id) {
+  const d = $('#book');
+  if (!d.open) d.showModal();
+  $('#peek').hidden = true;
+  details(books.get(id));
+  d.scrollTop = 0;
+}
+
+function details(b) {
+  const d = $('#book');
+  if (!b) return void d.close();
+  const openEdit = d.dataset.id === b.id && $('details', d)?.open;
+  d.dataset.id = b.id;
+  const open = openRead(b);
+  const facts = [['Pages', b.pages], ['Parution', b.published], ['ISBN', b.isbn], ['Ajouté le', b.added && nice(b.added)]].filter((f) => f[1]);
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button>
+  <div class="hero">${cover(b)}<div class="in"><h2>${esc(b.title)}</h2><p class="soft">${esc(b.authors)}</p><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
+    <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}">${v}</button>`).join('')}</div></div>
+  ${open ? `<section><h3>Progression</h3><div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'd')}
+    ${open.log.length ? `<ul class="log">${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
+  ${b.reads.length || b.status === 'read' ? `<section><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
+    ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
+  <section class="stack"><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
+    <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
+  <details${openEdit ? ' open' : ''}><summary>Modifier ou supprimer ce livre</summary>${fields(b)}</details></div>`;
+}
+
+const fields = (b) => `<form class="fields" data-fields novalidate>
+  <label>Titre<input id="f-title" name="title" value="${esc(b.title)}" maxlength="300"></label>
+  <label>Auteur<input id="f-authors" name="authors" value="${esc(b.authors)}" maxlength="300"></label>
+  <div class="two"><label>Pages<input id="f-pages" name="pages" type="number" inputmode="numeric" min="1" max="20000" value="${esc(b.pages)}"></label><label>Parution<input id="f-published" name="published" value="${esc(b.published)}" maxlength="40"></label></div>
+  <div class="two"><label>ISBN<input id="f-isbn" name="isbn" inputmode="numeric" value="${esc(b.isbn)}"></label><label>Adresse de l’image de couverture<input id="f-cover" name="cover" type="url" value="${esc(b.cover)}" placeholder="https://"></label></div>
+  <p class="error" role="alert"></p>
+  <div class="acts"><button class="main">${b.rev ? 'Enregistrer' : 'Ajouter à ma liste'}</button>${b.rev ? '<button type="button" data-remove>Supprimer ce livre</button>' : ''}</div></form>`;
+
+function manual() {
+  const d = $('#book');
+  d.dataset.id = '';
+  const isbn = parseIsbn($('#q').value);
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Ajouter un livre à la main</h2>${fields(newBook({ isbn }, today()))}</div>`;
+  d.showModal();
+  $('#f-title').focus();
+}
+
+// ---------- Account ----------
+
+function settings() {
+  const d = $('#settings');
+  const gaps = [...books.values()].filter((b) => b.isbn && (!b.cover || !b.pages)).length;
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas.</p>
+  <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
+    <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
+  <div class="row"><h3>Couvertures et nombres de pages manquants</h3><p id="gaps">${gaps ? `${many(gaps, 'livre')} avec ISBN à compléter depuis le catalogue en ligne.` : 'Tous les livres avec un ISBN ont leur couverture et leur nombre de pages.'}</p>${gaps ? '<button data-fill>Compléter</button>' : ''}</div>
+  <div class="row"><h3>Télécharger tes livres</h3><p>Un seul fichier avec tout : livres, dates, progression et avis.</p><button data-export>Télécharger</button></div>
+  <div class="row"><h3>Mot de passe et code de secours</h3>
+    <details><summary>Changer de mot de passe</summary><form class="fields" data-account="password"><label>Mot de passe actuel<input id="pw-now" name="now" type="password" autocomplete="current-password" required></label><label>Nouveau mot de passe, 10 caractères au minimum<input id="pw-new" name="next" type="password" autocomplete="new-password" minlength="10" required></label><p class="error" role="alert"></p><div><button class="main">Changer</button></div></form></details>
+    <details><summary>Obtenir un nouveau code de secours</summary><form class="fields" data-account="recovery"><p>L’ancien code ne fonctionnera plus.</p><label>Mot de passe actuel<input id="pw-rec" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Obtenir un nouveau code</button></div></form></details>
+    <details><summary>Supprimer ton compte</summary><form class="fields" data-account="delete-account"><p>Ton compte et tous tes livres seront supprimés définitivement. Télécharge d’abord tes livres si tu veux les garder.</p><label>Mot de passe actuel<input id="pw-del" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Supprimer mon compte et mes livres</button></div></form></details></div>
+  <div class="row"><button data-logout>Se déconnecter</button></div></div>`;
+  if (!d.open) d.showModal();
+}
+
+let incoming = [];
+async function preview(file) {
+  const box = $('#preview');
+  try {
+    const text = await file.text();
+    let list, left = [];
+    if (/^\s*[{[]/.test(text)) {
+      const data = JSON.parse(text);
+      list = (Array.isArray(data) ? data : data.books ?? []).map((b) => ({ ...cleanBook(b), rev: 0 }));
+    } else ({ books: list, left } = fromStoryGraph(text, today()));
+    const { fresh, known } = splitKnown(list, [...books.values()]);
+    incoming = fresh;
+    const n = (s) => fresh.filter((b) => b.status === s).length;
+    box.innerHTML = `<p><b>${many(fresh.length, 'nouveau livre', 'nouveaux livres')}</b> : lus ${n('read')}, en cours ${n('reading')}, à lire ${n('toread')}.${known.length ? ` ${many(known.length, 'livre ignoré', 'livres ignorés')}, déjà dans ta bibliothèque.` : ''}</p>
+      ${left.length ? `<details><summary>${many(left.length, 'livre laissé', 'livres laissés')} de côté, hors des trois catégories</summary><ul>${left.map((l) => `<li>${esc(l.title)} (${esc(l.why)})</li>`).join('')}</ul></details>` : ''}
+      ${fresh.length ? `<div><button class="main" data-import>Ajouter ${many(fresh.length, 'livre')}</button></div>` : ''}`;
+  } catch (err) {
+    incoming = [];
+    box.innerHTML = `<p class="error">${esc(err instanceof SyntaxError ? 'Ce fichier est illisible.' : err.message)}</p>`;
+  }
+}
+
+async function fill(button) {
+  button.disabled = true;
+  const list = [...books.values()].filter((b) => b.isbn && (!b.cover || !b.pages));
+  let done = 0, better = 0;
+  const say = (t) => $('#gaps') && ($('#gaps').textContent = t);
+  try {
+    for (let i = 0; i < list.length; i += 20) {
+      say(`Recherche : ${done} sur ${list.length}. Garde cette page ouverte.`);
+      const part = list.slice(i, i + 20);
+      const { found } = await api(`lookup?isbn=${part.map((b) => b.isbn).join(',')}`);
+      const changed = part.flatMap((old) => {
+        const b = books.get(old.id), f = found[old.isbn];
+        if (!b || !f || !((!b.cover && f.cover) || (!b.pages && f.pages))) return [];
+        return [{ ...b, cover: b.cover || f.cover, pages: b.pages ?? f.pages, published: b.published || f.published.slice(0, 40) }];
+      });
+      if (changed.length) await saveAll(changed);
+      better += changed.length;
+      done += part.length;
+      if (done < list.length) await new Promise((r) => setTimeout(r, 2500)); // stays under the lookup limit
+    }
+    say(`C’est fait : ${many(better, 'livre complété', 'livres complétés')} sur ${list.length}.`);
+    button.remove();
+  } catch (err) {
+    say(`Arrêté après ${done} sur ${list.length} : ${err.message}`);
+    button.disabled = false;
+  }
+  redraw();
+}
+
+// Shows the recovery code once, and waits until the person says that it is saved.
+function showCode(code) {
+  return new Promise((done) => {
+    const d = $('#settings');
+    $('.box', d).innerHTML = `<div class="sheet"><h2>Garde ton code de secours</h2><p>Si tu oublies ton mot de passe, ce code est le seul moyen de retrouver tes livres. Il n’est affiché qu’une fois : note-le ou mets-le dans ton gestionnaire de mots de passe.</p><p class="code">${esc(code)}</p><div class="acts"><button data-copy="${esc(code)}">Copier</button><button class="main" data-saved>C’est noté</button></div></div>`;
+    d.oncancel = (e) => e.preventDefault();
+    if (!d.open) d.showModal();
+    $('[data-saved]', d).onclick = () => ((d.oncancel = null), d.close(), done());
+  });
+}
+
+// ---------- Signing in ----------
+
+function gate(mode = 'login') {
+  $('#top').hidden = true;
+  const t = {
+    login: ['Tes livres, année après année', 'Se connecter', ['signup', 'Créer un compte'], ['recover', 'Mot de passe oublié']],
+    signup: ['Commence ta première étagère', 'Créer le compte', ['login', 'J’ai déjà un compte']],
+    recover: ['Retrouve tes livres', 'Changer de mot de passe', ['login', 'Retour à la connexion']],
+  }[mode];
+  const sample = [['En cours', 420], ['Lus', 260], ['À lire', 610], ['Pages', 330], ['ISBN', 180], ['Terminé', 480]].map(([title, pages]) => ({ book: { id: '', title, authors: 'x', pages } }));
+  $('#main').innerHTML = `<div class="gate"><div><h2>${t[0]}</h2><div inert>${bookcase(sample)}</div></div>
+  <form data-gate="${mode}"><label>Nom d’utilisateur<input id="g-name" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+  ${mode === 'recover' ? '<label>Code de secours<input id="g-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>' : ''}
+  <label>${mode === 'recover' ? 'Nouveau mot de passe' : 'Mot de passe'}<input id="g-pass" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"${mode === 'login' ? '' : ' minlength="10"'} required>${mode === 'login' ? '' : '<small>10 caractères au minimum.</small>'}</label>
+  ${mode === 'signup' ? '<label>Code d’invitation<input id="g-invite" name="invite" autocomplete="off" required><small>Demande-le à la personne qui gère ce site.</small></label>' : ''}
+  <p class="error" role="alert"></p><button class="main">${t[1]}</button><div class="acts">${t.slice(2).map(([m, label]) => `<button type="button" class="link" data-mode="${m}">${label}</button>`).join('')}</div></form></div>`;
+}
+
+async function enter(name) {
+  await load();
+  me = name;
+  redraw();
+}
+
+// Runs a form's work with its button disabled, and shows what goes wrong inside the form.
+async function run(form, work) {
+  const button = $('button.main', form), error = $('.error', form);
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    await work(Object.fromEntries(new FormData(form)));
+  } catch (err) {
+    error.textContent = err.message;
+  }
+  button.disabled = false;
+}
+
+// ---------- Events ----------
+
+document.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  if (form.id === 'find') return void search();
+  if (form.dataset.progress) {
+    const b = books.get(form.dataset.progress), p = +new FormData(form).get('p'), of = b.pages ?? 100;
+    if (p >= of) return void save(withStatus(withProgress(b, of, today()), 'read', today()), `Terminé ! « ${b.title} » est sur ton étagère.`);
+    return void save(withProgress(b, p, today()), b.pages ? `Page ${p} enregistrée` : `${p} % enregistrés`);
+  }
+  if ('fields' in form.dataset) {
+    return void run(form, async (f) => {
+      const old = books.get($('#book').dataset.id) ?? newBook({}, today());
+      const b = { ...old, ...f, pages: f.pages || null };
+      cleanBook(b); // shows a mistake next to the form
+      if (await save(b, old.rev ? 'Modifications enregistrées' : 'Ajouté dans « À lire »')) if (!old.rev) $('#book').close(), ($('#q').value = ''), (found = null), (location.hash = 'toread'), redraw();
+    });
+  }
+  if (form.dataset.gate) {
+    return void run(form, async (f) => {
+      const secret = await secretFor(f.name, f.password);
+      const mode = form.dataset.gate;
+      const { name, recovery } = await api(mode, { name: f.name, secret, ...(mode === 'signup' && { invite: f.invite }), ...(mode === 'recover' && { code: f.code }) });
+      if (recovery) await showCode(recovery);
+      await enter(name);
+    });
+  }
+  if (form.dataset.account) {
+    return void run(form, async (f) => {
+      const kind = form.dataset.account;
+      const answer = await api(kind, { secret: await secretFor(me, f.now), ...(kind === 'password' && { next: await secretFor(me, f.next) }) });
+      if (kind === 'recovery') return void (await showCode(answer.recovery));
+      if (kind === 'delete-account') return void leave();
+      form.reset();
+      toast('Mot de passe changé. Il faut se reconnecter sur les autres appareils.');
+    });
+  }
+});
+
+function closeAll() {
+  document.body.append($('#toast'));
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+}
+function leave() {
+  closeAll();
+  me = null;
+  books.clear();
+  $('#q').value = '';
+  gate();
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target.matches('dialog') && e.target.id === 'livre') {
+    const r = e.target.getBoundingClientRect(); // a click on the dark area around the dialog closes it
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return e.target.close();
+  }
+  const el = e.target.closest('button');
+  if (!el) return;
+  const s = el.dataset;
+  const current = () => structuredClone(books.get($('#book').dataset.id));
+  if (el.id === 'account') settings();
+  else if ('close' in s) el.closest('dialog').close();
+  else if (s.open) show(s.open);
+  else if (s.mode) gate(s.mode);
+  else if (s.status) {
+    const b = books.get(s.id);
+    if (b.status !== s.status) await save(withStatus(b, s.status, today()), s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`);
+  } else if (s.add) await add(found.book, s.add);
+  else if ('manual' in s) manual();
+  else if ('remove' in s) await remove($('#book').dataset.id);
+  else if (s.unlog) {
+    const b = current();
+    openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog);
+    await save(b, 'Étape supprimée');
+  } else if (s.unread) {
+    const b = current();
+    b.reads.splice(+s.unread, 1);
+    await save(b, 'Dates supprimées');
+  } else if ('again' in s) {
+    const b = current();
+    b.reads.push({ start: null, end: today(), log: [] });
+    await save(b, 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
+  } else if ('import' in s) {
+    el.disabled = true;
+    try {
+      const n = incoming.length;
+      await saveAll(incoming);
+      settings();
+      toast(`${many(n, 'livre ajouté', 'livres ajoutés')}`);
+    } catch (err) {
+      settings();
+      toast(err.message);
+    }
+    redraw();
+    if ($('[data-fill]')) await fill($('[data-fill]'));
+  } else if ('fill' in s) await fill(el);
+  else if ('export' in s) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ format: 'bookshelf', version: 1, saved: today(), books: [...books.values()] }, null, 1)], { type: 'application/json' }));
+    a.download = `bookshelf-${today()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    if (globalThis.demoFetch) toast('Le téléchargement ne fonctionne pas dans cette démo, seulement sur le vrai site.');
+  } else if (s.copy) {
+    await navigator.clipboard.writeText(s.copy).then(() => (el.textContent = 'Copié'), () => (el.textContent = 'Sélectionne-le et copie-le'));
+  } else if ('logout' in s) {
+    await api('logout', {}).then(leave, (err) => toast(err.message));
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (el.id === 'file' && el.files[0]) return void preview(el.files[0]);
+  if (!$('#book').open || !books.has($('#book').dataset.id)) return;
+  const b = structuredClone(books.get($('#book').dataset.id));
+  if (el.id === 'rating') await save({ ...b, rating: el.value ? +el.value : null });
+  if (el.id === 'notes') await save({ ...b, notes: el.value });
+  if (el.dataset.read) {
+    const r = b.reads[+el.dataset.read];
+    r[el.name] = el.value || null;
+    // An earlier finish date is the usual fix for a book read long ago, so an impossible start date gives way.
+    if (el.name === 'end' && r.start > r.end) r.start = null;
+    // A finished reading without a finish date would look like one in progress.
+    if (el.name === 'end' && !el.value) b.reads.splice(+el.dataset.read, 1);
+    await save(b, r.end && el.name === 'end' ? `Déplacé en ${r.end.slice(0, 4)}` : 'Dates enregistrées');
+  }
+});
+
+$('#q').addEventListener('input', search);
+$('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
+$('#settings').addEventListener('close', () => document.body.append($('#toast')));
+addEventListener('hashchange', () => (($('#q').value = ''), redraw(), scrollTo(0, 0)));
+
+// Hovering over a book, or reaching it with the keyboard, shows a small card.
+function peek(el) {
+  const b = el && books.get(el.dataset.open), box = $('#peek');
+  box.hidden = !b;
+  if (!b) return;
+  const read = b.reads.find((r) => r.end && r.end === el.dataset.end);
+  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p><p class="soft">${dates(read)}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
+  const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2))}px`;
+  box.style.top = `${r.top - h - 18 > 8 ? r.top - h - 18 : r.bottom + 12}px`;
+}
+document.addEventListener('pointerover', (e) => e.pointerType === 'mouse' && peek(e.target.closest?.('.spine')));
+document.addEventListener('focusin', (e) => e.target.matches('.spine:focus-visible') && peek(e.target));
+document.addEventListener('focusout', () => peek(null));
+addEventListener('scroll', () => peek(null), { passive: true });
+
+// ---------- Start ----------
+
+try {
+  const res = await send('me', { method: 'GET' });
+  if (res.status === 401) gate();
+  else if (!res.ok) throw new Error();
+  else await enter((await res.json()).name);
+} catch {
+  $('#main').innerHTML = '<div class="empty"><h2>Impossible de charger tes livres pour l’instant</h2><p>Ils sont bien enregistrés en ligne. Vérifie ta connexion, puis recharge la page.</p></div>';
+}

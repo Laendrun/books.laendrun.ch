@@ -1,0 +1,61 @@
+# Bookshelf
+
+A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. The site is in French.
+
+Each person has an account. Books are stored in the database under that account, not in the browser.
+
+## Put it on Cloudflare (Workers and D1)
+
+Run these in this folder:
+
+    npx wrangler@4 login
+    npx wrangler@4 d1 create bookshelf
+
+Copy the `database_id` it prints into `wrangler.toml`. If it offers to edit the file for you, answer no. Then:
+
+    npx wrangler@4 d1 execute bookshelf --remote --file schema.sql
+    npx wrangler@4 deploy
+    npx wrangler@4 secret put INVITE_CODE
+
+The last command asks for the invite code that people need to create an account. Use a long random one. Until it is set, nobody can sign up. To close sign-up again, run `npx wrangler@4 secret delete INVITE_CODE`. Existing accounts keep working.
+
+`wrangler.toml` connects `books.laendrun.ch`. Change it there if you want another address. The domain can't already have a CNAME record for that name.
+
+To deploy on every push, connect the GitHub repository in Cloudflare with no build command and `npx wrangler deploy` as the deploy command.
+
+## Book lookup
+
+ISBNs are looked up in Open Library, which is free and needs no key. Google Books can fill the gaps, but it only answers with an API key. To use it, create a key in Google Cloud with the Books API enabled, then:
+
+    npx wrangler@4 secret put GOOGLE_BOOKS_KEY
+
+## Accounts
+
+- The browser turns the password into a slow hash (PBKDF2, 600,000 rounds) and sends that. The server stores a hash of it. It never sees the password.
+- The recovery code sets a new password if the old one is forgotten. Each code works once, and then a new one is shown.
+- If someone loses both, only you can help. Ask them to create a new account, then move their books to it:
+
+      npx wrangler@4 d1 execute bookshelf --remote --command "UPDATE books SET user_id = (SELECT id FROM users WHERE name = 'newname') WHERE user_id = (SELECT id FROM users WHERE name = 'oldname')"
+
+  Be sure it is really them first.
+- You can read everyone's books and notes in the database, so tell the people you invite.
+
+## Backups
+
+D1 can go back to any minute of the last 7 days on the free plan:
+
+    npx wrangler@4 d1 time-travel restore bookshelf --timestamp=2026-12-29T12:00:00Z
+
+This rewinds everyone's data. Each person can also download their books under Account, and load that file again.
+
+## Run it locally
+
+Needs Node 22.13 or newer. There is nothing to install.
+
+    INVITE_CODE=test npm start
+
+Open http://localhost:8788. The data is in `bookshelf.sqlite`.
+
+    npm test
+
+`sh demo/build.sh` builds the in-browser demo into `demo/dist` (serve it over HTTP). It uses the bundled sql.js 1.10.3 (MIT licence). The fonts are under the SIL Open Font License (`public/fonts/OFL.txt`).

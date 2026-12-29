@@ -1,0 +1,29 @@
+name = "bookshelf"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[routes]]
+pattern = "books.laendrun.ch"
+custom_domain = true
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bookshelf"
+database_id = "72402e7b-52dc-495a-a690-857531353579"
+
+# Sign-in attempts, per minute, for each visitor address and for each account name.
+[[ratelimits]]
+name = "AUTH_LIMIT"
+namespace_id = "1101"
+simple = { limit = 10, period = 60 }
+
+# Book lookups, per minute, for each account.
+[[ratelimits]]
+name = "LOOKUP_LIMIT"
+namespace_id = "1102"
+simple = { limit = 30, period = 60 }

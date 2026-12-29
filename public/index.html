@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Ma bibliothèque</title>
+<meta name="claude:search" content="Un suivi de lecture personnel, en français, avec trois catégories : à lire, en cours et lus. Les livres terminés se rangent en tranches colorées sur des étagères en bois, une bibliothèque par année, sur un mur rose. On ajoute un livre par ISBN, on note la page où on en est, on ouvre un livre pour ses détails.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f3a797">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top" hidden>
+  <h1>Ma bibliothèque</h1>
+  <nav aria-label="Catégories"><a href="#read">Lus <b id="n-read"></b></a><a href="#reading">En cours <b id="n-reading"></b></a><a href="#toread">À lire <b id="n-toread"></b></a></nav>
+  <form id="find" role="search">
+    <input id="q" type="search" autocomplete="off" aria-label="Ajouter un livre par ISBN, ou chercher dans tes livres" placeholder="ISBN à ajouter, ou recherche">
+  </form>
+  <button id="account" type="button">Compte</button>
+</header>
+<main id="main"><p class="wait">Chargement de tes livres…</p></main>
+<div id="peek" hidden></div>
+<dialog id="book" aria-label="Détails du livre"><div class="box"></div></dialog>
+<dialog id="settings" aria-label="Compte"><div class="box"></div></dialog>
+<div id="toast" role="status"></div>
+<!--demo-->
+<script type="module" src="ui.js"></script>
+</body>
+</html>

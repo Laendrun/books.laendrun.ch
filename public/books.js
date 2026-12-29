@@ -1,0 +1,205 @@
+// Rules about books, shared by the page and the server. Nothing here touches the network or the page.
+
+export const STATUSES = { toread: 'À lire', reading: 'En cours', read: 'Lu' };
+
+// Returns a 13-digit ISBN, or '' if the text isn't a valid ISBN.
+export function parseIsbn(text) {
+  const s = String(text ?? '').replace(/[\s-]/g, '').toUpperCase();
+  const check13 = (d) => (10 - ([...d.slice(0, 12)].reduce((t, c, i) => t + c * (i % 2 ? 3 : 1), 0) % 10)) % 10;
+  if (/^97[89]\d{10}$/.test(s)) return check13(s) === +s[12] ? s : '';
+  if (/^\d{9}[\dX]$/.test(s)) {
+    const sum = [...s].reduce((t, c, i) => t + (c === 'X' ? 10 : +c) * (10 - i), 0);
+    return sum % 11 ? '' : `978${s.slice(0, 9)}${check13(`978${s.slice(0, 9)}`)}`;
+  }
+  return '';
+}
+
+export function isDate(s) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(s ?? '')) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s;
+}
+
+const fail = (message) => {
+  throw Object.assign(new Error(message), { status: 400 });
+};
+
+function text(value, label, max, required) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (required && !s) fail(`Champ obligatoire : ${label}.`);
+  if (s.length > max) fail(`Texte trop long : ${label}.`);
+  return s;
+}
+
+const day = (value, label) => (value == null || value === '' ? null : isDate(value) ? value : fail(`Date invalide : ${label}.`));
+
+// Checks a book and returns it with only the known fields. Throws if something is wrong.
+export function cleanBook(b) {
+  if (!b || typeof b !== 'object') fail('Ce n’est pas un livre.');
+  if (!/^[\w-]{8,40}$/.test(b.id ?? '')) fail('Le livre n’a pas d’identifiant valide.');
+  if (!Object.hasOwn(STATUSES, b.status)) fail('Catégorie inconnue.');
+  const pages = b.pages == null || b.pages === '' ? null : Number(b.pages);
+  if (pages !== null && !(Number.isInteger(pages) && pages > 0 && pages <= 20000)) fail('Le nombre de pages doit être un nombre entier, 20 000 au maximum.');
+  const rating = b.rating == null || b.rating === '' ? null : Number(b.rating);
+  if (rating !== null && !(rating > 0 && rating <= 5 && Number.isInteger(rating * 4))) fail('La note doit être comprise entre 0,25 et 5.');
+  if (b.isbn && !parseIsbn(b.isbn)) fail('Cet ISBN n’est pas valide.');
+  const cover = text(b.cover, 'couverture', 500);
+  if (cover && !/^https:\/\/[^\s"'<>\\]+$/.test(cover)) fail('La couverture doit être une adresse https://.');
+  if (!Array.isArray(b.reads ?? []) || b.reads?.length > 100) fail('Trop de lectures pour ce livre.');
+  const reads = (b.reads ?? []).map((r) => {
+    const start = day(r?.start, 'début de lecture');
+    const end = day(r?.end, 'fin de lecture');
+    if (start && end && end < start) fail('La date de fin est avant la date de début.');
+    if (!Array.isArray(r?.log ?? []) || r?.log?.length > 2000) fail('Trop d’étapes de lecture.');
+    const log = (r?.log ?? []).map((e) => {
+      if (!isDate(e?.d) || !Number.isInteger(e.p) || !Number.isInteger(e.of) || e.of < 1 || e.of > 20000 || e.p < 0 || e.p > e.of) fail('La progression doit être entre 0 et la dernière page.');
+      return { d: e.d, p: e.p, of: e.of };
+    });
+    return { start, end, log };
+  });
+  return {
+    id: b.id,
+    title: text(b.title, 'titre', 300, true),
+    authors: text(b.authors, 'auteur', 300),
+    isbn: parseIsbn(b.isbn),
+    pages,
+    published: text(b.published, 'parution', 40),
+    cover,
+    status: b.status,
+    rating,
+    notes: text(b.notes, 'notes', 10000),
+    added: day(b.added, 'date d’ajout'),
+    reads,
+  };
+}
+
+export const newBook = (fields, today) => ({
+  id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '',
+  status: 'toread', rating: null, notes: '', added: today, reads: [], ...fields,
+});
+
+// The reading in progress, if there is one.
+export const openRead = (b) => (b.status === 'reading' ? b.reads.findLast((r) => !r.end) ?? null : null);
+
+export function progress(b) {
+  const e = openRead(b)?.log.at(-1);
+  return e ? { p: e.p, of: e.of, percent: Math.floor((e.p / e.of) * 100) } : { p: 0, of: b.pages ?? 100, percent: 0 };
+}
+
+// Moves a book to another category and keeps its dates right. Returns a new book.
+export function withStatus(book, status, today) {
+  const b = structuredClone(book);
+  if (b.status === status) return b;
+  const open = openRead(b);
+  if (status === 'read') {
+    if (open) Object.assign(open, { end: open.start > today ? open.start : today });
+    else b.reads.push({ start: null, end: today, log: [] });
+  } else {
+    if (open) b.reads = b.reads.filter((r) => r !== open);
+    if (status === 'reading') b.reads.push({ start: today, end: null, log: [] });
+  }
+  b.status = status;
+  return b;
+}
+
+// Records the page (or the percentage, if the book has no page count). One entry a day is kept.
+export function withProgress(book, p, today) {
+  const b = structuredClone(book);
+  let open = openRead(b);
+  if (!open) b.reads.push((open = { start: today, end: null, log: [] }));
+  const of = b.pages ?? 100;
+  open.log = [...open.log.filter((e) => e.d !== today), { d: today, p: Math.max(0, Math.min(of, Math.round(p))), of }].sort((x, y) => (x.d < y.d ? -1 : 1));
+  return b;
+}
+
+// [{ year, items: [{ book, read }] }], newest year first. A book read twice stands on both shelves.
+// Books with no finish date come last, under year null.
+export function shelves(books, thisYear) {
+  const years = new Map([[thisYear, []]]);
+  const undated = [];
+  for (const book of books) {
+    const done = book.reads.filter((r) => r.end);
+    for (const read of done) {
+      const y = +read.end.slice(0, 4);
+      if (!years.has(y)) years.set(y, []);
+      years.get(y).push({ book, read });
+    }
+    if (!done.length && book.status === 'read') undated.push({ book, read: null });
+  }
+  const list = [...years].sort((a, b) => b[0] - a[0]).map(([year, items]) => ({
+    year, items: items.sort((a, b) => a.read.end.localeCompare(b.read.end) || a.book.title.localeCompare(b.book.title, 'fr')),
+  }));
+  if (undated.length) list.push({ year: null, items: undated.sort((a, b) => a.book.title.localeCompare(b.book.title, 'fr')) });
+  return list;
+}
+
+export function parseCsv(input) {
+  const s = input.replace(/^\ufeff/, '');
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (s[i + 1] === '"') cell += s[++i];
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') row.push(cell), (cell = '');
+    else if (c === '\n') row.push(cell), rows.push(row), (row = []), (cell = '');
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) row.push(cell), rows.push(row);
+  const [head = [], ...rest] = rows;
+  return rest.filter((r) => r.some(Boolean)).map((r) => Object.fromEntries(head.map((h, i) => [h.trim(), (r[i] ?? '').trim()])));
+}
+
+// Turns a StoryGraph export into books. Returns { books, left: [{ title, why }] }.
+export function fromStoryGraph(csv, today) {
+  const rows = parseCsv(csv);
+  if (!rows.length || !('Title' in rows[0]) || !('Read Status' in rows[0])) fail('Ce fichier n’est pas un export StoryGraph.');
+  const dates = (s) => [...(s ?? '').matchAll(/(\d{4})[/-](\d\d?)[/-](\d\d?)/g)].map((m) => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`).filter(isDate);
+  const books = [], left = [];
+  for (const r of rows) {
+    const status = { 'to-read': 'toread', 'currently-reading': 'reading', read: 'read' }[r['Read Status'].toLowerCase().replaceAll(' ', '-')];
+    if (!r.Title || !status) {
+      left.push({ title: r.Title || 'Ligne sans titre', why: { 'did-not-finish': 'abandonné', paused: 'en pause' }[r['Read Status']] ?? (r['Read Status'] || 'sans catégorie') });
+      continue;
+    }
+    let reads = [];
+    for (const part of (r['Dates Read'] ?? '').split(/[,;]/)) {
+      const d = dates(part);
+      if (d.length > 1) reads.push({ start: d[0] <= d[1] ? d[0] : null, end: d[1], log: [] });
+      else if (d.length && /-\s*$/.test(part)) reads.push({ start: d[0], end: null, log: [] });
+      else if (d.length) reads.push(status === 'reading' ? { start: d[0], end: null, log: [] } : { start: null, end: d[0], log: [] });
+    }
+    const last = dates(r['Last Date Read'])[0];
+    if (status === 'read' && last && !reads.some((x) => x.end)) reads = [{ start: reads[0]?.start <= last ? reads[0].start : null, end: last, log: [] }];
+    const open = reads.findLast((x) => !x.end);
+    reads = reads.filter((x) => x.end).sort((a, b) => a.end.localeCompare(b.end));
+    if (status === 'reading') reads.push(open ?? { start: null, end: null, log: [] });
+    const rating = Math.round(parseFloat(r['Star Rating']) * 4) / 4;
+    books.push(newBook({
+      title: r.Title.slice(0, 300), authors: (r.Authors ?? '').slice(0, 300), isbn: parseIsbn(r['ISBN/UID']), status, reads,
+      rating: rating > 0 && rating <= 5 ? rating : null,
+      notes: (r.Review ?? '').replace(/<br\s*\/?>|<\/(p|div)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim().slice(0, 10000),
+      added: dates(r['Date Added'])[0] ?? today,
+    }, today));
+  }
+  return { books, left };
+}
+
+const key = (b) => `${b.title}|${b.authors}`.toLowerCase();
+// Splits books to import into new ones and ones the library already has.
+export function splitKnown(incoming, existing) {
+  const ids = new Set(existing.map((b) => b.id)), isbns = new Set(existing.map((b) => b.isbn).filter(Boolean)), keys = new Set(existing.map(key));
+  const fresh = [], known = [];
+  for (const b of incoming) {
+    if (ids.has(b.id) || (b.isbn && isbns.has(b.isbn)) || keys.has(key(b))) known.push(b);
+    else {
+      fresh.push(b);
+      ids.add(b.id), keys.add(key(b));
+      if (b.isbn) isbns.add(b.isbn);
+    }
+  }
+  return { fresh, known };
+}
