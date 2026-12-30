@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
@@ -479,4 +479,17 @@ test('progress made offline', async () => {
   const { browser } = app(), a = browser();
   await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
   assert.equal((await a('books')).name, 'simon');
+});
+
+test('sharing to the app', () => {
+  const link = 'https://shop.test/a/2b00848f';
+  assert.equal(sharedSearch({ text: 'ISBN: 978-2-07-061275-8.' }), '9782070612758');
+  assert.equal(sharedSearch({ text: '2070612759' }), '9782070612758');
+  assert.equal(sharedSearch({ title: 'Le Petit Prince', text: `ISBN 9782070612758 ${link}` }), '9782070612758');
+  assert.equal(sharedSearch({ url: 'https://shop.test/a/9782070612758' }), '9782070612758');
+  assert.equal(sharedSearch({ title: 'Dune', url: 'https://shop.test/a/2070612759' }), 'Dune');
+  assert.equal(sharedSearch({ text: '9782070612759' }), '9782070612759'); // a wrong digit: the search says so
+  assert.equal(sharedSearch({ text: `Dune ${link}` }), 'Dune');
+  assert.equal(sharedSearch({ text: link }), '');
+  assert.equal(sharedSearch({}), '');
 });

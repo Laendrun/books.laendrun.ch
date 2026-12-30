@@ -14,6 +14,18 @@ export function parseIsbn(text) {
   return '';
 }
 
+const withoutLinks = (text) => text.replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim();
+
+// What to put in the search box for something shared to the app: its ISBN, or else its words without the links.
+// Apps put a link in `url` or in `text`.
+export function sharedSearch({ title, text, url }) {
+  const all = [text, url, title].filter(Boolean).join(' ');
+  // Long numbers in links are often something else, so only the longer kind of ISBN counts there.
+  const isbn = [...(all.match(/(?<!\d)97[89](?:[ -]?\d){10}(?!\d)/g) ?? []), ...(withoutLinks(all).match(/(?<![\dA-Z-])\d(?:[ -]?\d){8}[ -]?[\dX](?![\dA-Z-])/gi) ?? [])].map(parseIsbn).find(Boolean);
+  if (isbn) return isbn;
+  return (withoutLinks(text ?? '') || withoutLinks(title ?? '')).slice(0, 150);
+}
+
 export function isDate(s) {
   if (!/^\d{4}-\d\d-\d\d$/.test(s ?? '')) return false;
   const d = new Date(`${s}T00:00:00Z`);

@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, shelves, splitKnown, withStatus, yearFeats } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withStatus, yearFeats } from './books.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -569,6 +569,21 @@ async function searchShared(q) {
   if (shared === mine && mine.books.length) redraw();
 }
 
+// Something shared from another app arrives as /?title=…&text=…&url=…, see share_target in manifest.json.
+// It waits here until the books are loaded, also while someone signs in first.
+const params = new URLSearchParams(location.search);
+let handedOver = ['title', 'text', 'url'].some((k) => params.get(k)) ? sharedSearch(Object.fromEntries(params)) : null;
+if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+function openShared() {
+  if (handedOver === null) return;
+  const text = handedOver;
+  handedOver = null;
+  if (!text) return toast('Ce partage ne contient ni ISBN ni titre. Copie l’ISBN du livre, puis partage-le ou colle-le ici.');
+  $('#q').value = text;
+  search();
+  searchTitles(); // does nothing for an ISBN
+}
+
 let typing;
 async function search() {
   redraw();
@@ -862,6 +877,7 @@ async function enter(patience) {
   found = titles = shared = null;
   await load(patience);
   redraw();
+  openShared();
   if (queue.length) reconnect();
 }
 
@@ -1134,5 +1150,6 @@ try {
     queue = waiting();
     ({ books } = replayAll(saved, queue));
     redraw();
+    openShared();
   } else $('#main').innerHTML = '<div class="empty"><h2>Impossible de charger tes livres pour l’instant</h2><p>Ils sont bien enregistrés en ligne. Vérifie ta connexion, puis recharge la page.</p></div>';
 }
