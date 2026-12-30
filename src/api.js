@@ -1,5 +1,6 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
 import { FACTS, LANGS, cleanBook, inLang, parseIsbn } from '../public/books.js';
+import { VERSION } from '../public/changelog.js';
 import { MOST_KNOWN, findKnown, known, learn, share } from './catalog.js';
 import { pickBest } from './lookup.js';
 
@@ -128,7 +129,7 @@ async function route(request, ctx) {
     // Being used keeps a session alive.
     const renew = Date.now() - user.since > 30 * DAY;
     if (renew) await db.prepare('UPDATE sessions SET created = ? WHERE token_hash = ?').bind(Date.now(), tokenHash).run();
-    return json({ name: user.name }, 200, renew ? cookie(token, SESSION_DAYS * 86400) : {});
+    return json({ name: user.name, version: VERSION }, 200, renew ? cookie(token, SESSION_DAYS * 86400) : {});
   }
 
   if (call === 'POST logout') {

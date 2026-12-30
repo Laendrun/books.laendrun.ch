@@ -43,6 +43,10 @@ The site can be installed as an app, from "Compte" or from the browser's menu. I
 
 Once the site is installed on Android with Chrome, "Biblio" is in the share menu of other apps (`share_target` in `public/manifest.json`). Shared text with an ISBN opens the search on that book. Other text is searched as a title. A link alone has neither, and a message says so.
 
+## Versions
+
+`public/changelog.js` lists what changed in each version, in French. "Compte" shows the version of the open page, says if the server has a newer one, and opens the list under "Nouveautés". Add an entry at the top with every change that people can notice.
+
 ## Offline
 
 `public/sw.js` keeps a copy of the site's files, and the page keeps the last version of the signed-in person's books. Offline, someone can look at their books, save the page they are at, and start or finish a book. Adding books and every other change need a connection. Cover images aren't kept, so the drawn covers show instead.
