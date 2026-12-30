@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
-import { lookup, lookupBnf, readStoryGraph, searchBooks } from '../src/lookup.js';
+import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withProgress, withStatus, wordsAround, yearFeats } from '../public/books.js';
+import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
@@ -481,29 +481,15 @@ test('progress made offline', async () => {
   assert.equal((await a('books')).name, 'simon');
 });
 
-test('sharing to the app', async () => {
-  const id = 'fd3b884e-31a8-480a-a5fa-953cf3b5a262', link = `https://app.thestorygraph.com/books/${id}`;
-  assert.equal(sharedSearch({ text: `${link}?utm=1` }), link);
-  assert.equal(sharedSearch({ title: 'StoryGraph', text: `Dune by Frank Herbert ${link}` }), `Dune by Frank Herbert ${link}`);
-  assert.equal(sharedSearch({ title: 'Dune', url: link }), `Dune ${link}`);
-  assert.equal(wordsAround(`Dune by Frank Herbert ${link}`), 'Dune Frank Herbert');
+test('sharing to the app', () => {
+  const link = 'https://shop.test/a/2b00848f';
   assert.equal(sharedSearch({ text: 'ISBN: 978-2-07-061275-8.' }), '9782070612758');
   assert.equal(sharedSearch({ text: '2070612759' }), '9782070612758');
+  assert.equal(sharedSearch({ title: 'Le Petit Prince', text: `ISBN 9782070612758 ${link}` }), '9782070612758');
   assert.equal(sharedSearch({ url: 'https://shop.test/a/9782070612758' }), '9782070612758');
   assert.equal(sharedSearch({ title: 'Dune', url: 'https://shop.test/a/2070612759' }), 'Dune');
+  assert.equal(sharedSearch({ text: '9782070612759' }), '9782070612759'); // a wrong digit: the search says so
+  assert.equal(sharedSearch({ text: `Dune ${link}` }), 'Dune');
+  assert.equal(sharedSearch({ text: link }), '');
   assert.equal(sharedSearch({}), '');
-
-  const page = (isbn) => `<title>x</title><div class="book-title-author-and-series"><h3 class="a">L&#39;Étranger</h3><p><a href="/authors/1">Albert Camus</a></p></div>
-    <div class="hidden edition-info"><p><span class="font-semibold">ISBN/UID:</span> ${isbn}</p><p><span>Format:</span> Paperback</p></div>`;
-  const read = (html, status) => readStoryGraph(id, { get: async (url) => (assert.equal(url, link), new Response(html, { status })) });
-  assert.deepEqual(await read(page('9782070612758')), { isbn: '9782070612758', title: 'L\'Étranger', author: 'Albert Camus' });
-  assert.equal((await read(page('None'))).isbn, '');
-  assert.equal((await read(page('B00ABCDEFG'))).isbn, '');
-  await assert.rejects(read('', 403), { status: 502 });
-
-  const { browser } = app({ storyGraph: async (x) => ({ isbn: '', title: x, author: '' }) }), a = browser();
-  assert.equal((await a(`storygraph?id=${id}`)).status, 401);
-  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
-  assert.equal((await a(`storygraph?id=${id}`)).title, id);
-  assert.equal((await a('storygraph?id=../../x')).status, 400);
 });

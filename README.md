@@ -41,9 +41,7 @@ The site can be installed as an app, from "Compte" or from the browser's menu. I
 
 ## Sharing to the app
 
-Once the site is installed on Android with Chrome, "Biblio" is in the share menu of other apps (`share_target` in `public/manifest.json`). A shared StoryGraph link or ISBN opens the search on that book. Other shared text is searched as a title. Safari on iPhone doesn't offer this, but pasting a StoryGraph link in the search box does the same.
-
-StoryGraph has no API, so the server reads the ISBN from the book's public page (`readStoryGraph` in `src/lookup.js`). If the page has no ISBN, the title and author are searched. If the page can't be read, the words shared with the link are.
+Once the site is installed on Android with Chrome, "Biblio" is in the share menu of other apps (`share_target` in `public/manifest.json`). Shared text with an ISBN opens the search on that book. Other text is searched as a title. A link alone has neither, and a message says so.
 
 ## Offline
 
