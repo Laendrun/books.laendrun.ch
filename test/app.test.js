@@ -7,6 +7,7 @@ import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
 import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { CHANGES, VERSION } from '../public/changelog.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 
 const secret = (c) => c.repeat(64);
@@ -492,4 +493,12 @@ test('sharing to the app', () => {
   assert.equal(sharedSearch({ text: `Dune ${link}` }), 'Dune');
   assert.equal(sharedSearch({ text: link }), '');
   assert.equal(sharedSearch({}), '');
+});
+
+test('versions', async () => {
+  assert.deepEqual(CHANGES.map((c) => c.version), CHANGES.map((_, i) => CHANGES.length - i));
+  assert.ok(CHANGES.every((c, i) => c.title && c.text && /^\d{4}-\d\d-\d\d$/.test(c.day) && (!i || c.day <= CHANGES[i - 1].day)));
+  const a = app().browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  assert.equal((await a('me')).version, VERSION);
 });

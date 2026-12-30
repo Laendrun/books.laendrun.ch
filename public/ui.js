@@ -1,4 +1,5 @@
 import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withStatus, yearFeats } from './books.js';
+import { CHANGES, VERSION } from './changelog.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -778,6 +779,7 @@ function settings() {
   const d = $('#settings');
   const gaps = [...books.values()].filter(incomplete).length;
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas${queue.length ? ', sauf la progression notée hors ligne, qui n’est pas encore envoyée' : ''}.</p>
+  <div class="row"><h3>Version ${VERSION}, du ${nice(CHANGES[0].day)}</h3><div class="stack"><p id="version" role="status">${offline ? 'Hors ligne, impossible de savoir s’il y en a une plus récente.' : 'Recherche d’une version plus récente…'}</p><div><button data-news>Voir les nouveautés</button></div></div></div>
   <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
     <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
   <div class="row"><h3>Couvertures et nombres de pages manquants</h3><p id="gaps">${gaps ? `${many(gaps, 'livre')} avec ISBN à compléter depuis le catalogue en ligne.` : 'Tous les livres avec un ISBN ont leur couverture et leur nombre de pages.'}</p>${gaps ? '<button data-fill>Compléter</button>' : ''}</div>
@@ -789,6 +791,26 @@ function settings() {
   ${installRow()}
   <div class="row"><button data-logout>Se déconnecter</button></div></div>`;
   if (!d.open) d.showModal();
+  if (!offline) checkVersion();
+}
+
+// The version of this page can be older than the one on the server, for example after opening offline.
+async function checkVersion() {
+  let html;
+  try {
+    const { version } = await api('me', null, 'GET', PATIENCE);
+    html = version > VERSION ? `La version ${esc(version)} est disponible. <button class="main" data-reload>Recharger</button>` : 'C’est la dernière version.';
+  } catch {
+    html = 'Impossible de savoir s’il y en a une plus récente.';
+  }
+  if ($('#version')) $('#version').innerHTML = html;
+}
+
+function showNews() {
+  const d = $('#news'), item = (c) => `<section><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p><p class="soft">Version ${c.version}, ${nice(c.day)}</p></section>`;
+  $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Nouveautés</h2>${CHANGES.map(item).join('')}</div>`;
+  d.showModal();
+  d.scrollTop = 0;
 }
 
 let incoming = [];
@@ -971,6 +993,8 @@ document.addEventListener('click', async (e) => {
   else if (s.open) show(s.open);
   else if (s.pet) pet(el);
   else if (s.rewards) showRewards(+s.rewards);
+  else if ('news' in s) showNews();
+  else if ('reload' in s) location.reload();
   else if (s.mode) gate(s.mode);
   else if (s.status) {
     const { status } = books.get(s.id), said = (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`);
@@ -1104,7 +1128,7 @@ document.addEventListener('toggle', (e) => e.target.id === 'stat-table' && e.tar
 $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
-for (const id of ['#settings', '#rewards']) $(id).addEventListener('close', () => document.body.append($('#toast')));
+for (const id of ['#settings', '#rewards', '#news']) $(id).addEventListener('close', () => document.body.append($('#toast')));
 const leaveSearch = () => (($('#q').value = ''), redraw(), scrollTo(0, 0));
 addEventListener('hashchange', leaveSearch);
 // The page that is already open sends no hashchange, but its link must close the search too.
