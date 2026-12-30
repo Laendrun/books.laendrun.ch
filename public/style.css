@@ -108,7 +108,7 @@ main{padding-block:12px 80px}
 #find{display:flex;gap:8px}#find input{flex:1;min-width:0}#camera video{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000}#camera h2{font-size:28px}
 .lang{display:inline-flex;align-items:center;gap:10px;justify-self:start}.lang select{width:auto}
 
-.stats{display:grid;gap:24px}.stats h2{font-size:40px}.stats .top{margin-top:12px}
+.stats{display:grid;gap:24px}.stats h2{font-size:40px}.period{margin-top:12px}
 .tiles{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}.tile,.graph{padding:18px 20px;border-radius:12px;background:var(--paper)}
 .tile h3{font:600 16px/1.3 Figtree,sans-serif}.figure{font-size:40px;font-weight:600;line-height:1.25}
 .graphs{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}.graph h3{font-size:22px;margin-bottom:40px}
