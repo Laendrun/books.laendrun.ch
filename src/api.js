@@ -1,5 +1,5 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
-import { FACTS, LANGS, cleanBook, inLang, parseIsbn } from '../public/books.js';
+import { FACTS, LANGS, cleanBook, inLang, parseIsbn, storyGraphId } from '../public/books.js';
 import { MOST_KNOWN, findKnown, known, learn, share } from './catalog.js';
 import { pickBest } from './lookup.js';
 
@@ -218,6 +218,13 @@ async function route(request, ctx) {
       found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '' };
     }
     return json({ found });
+  }
+
+  if (call === 'GET storygraph') {
+    const id = storyGraphId(`thestorygraph.com/books/${url.searchParams.get('id')}`);
+    if (!id) fail(400, 'Ce lien StoryGraph n’est pas celui d’un livre.');
+    await limit('lookup', user.id);
+    return json(await ctx.storyGraph(id));
   }
 
   // `known` answers at once with the books that people here entered. `search` also asks the catalogues outside.

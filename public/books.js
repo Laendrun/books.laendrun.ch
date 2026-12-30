@@ -14,6 +14,24 @@ export function parseIsbn(text) {
   return '';
 }
 
+// The id in a link to a book on StoryGraph, or ''.
+export const storyGraphId = (text) => /\bthestorygraph\.com\/books\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b/i.exec(text ?? '')?.[1].toLowerCase() ?? '';
+const withoutLinks = (text) => text.replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim();
+
+// What to put in the search box for something shared to the app: a StoryGraph link with the words around it,
+// an ISBN, or else the words. Apps put a link in `url` or in `text`.
+export function sharedSearch({ title, text, url }) {
+  const all = [text, url, title].filter(Boolean).join(' ');
+  const words = withoutLinks(text ?? '') || withoutLinks(title ?? '');
+  const id = storyGraphId(all);
+  if (id) return `${words.slice(0, 150)} https://app.thestorygraph.com/books/${id}`.trim();
+  // Long numbers in links are often something else, so only the longer kind of ISBN counts there.
+  const isbn = [...(all.match(/(?<!\d)97[89](?:[ -]?\d){10}(?!\d)/g) ?? []), ...(withoutLinks(all).match(/(?<![\dA-Z-])\d(?:[ -]?\d){8}[ -]?[\dX](?![\dA-Z-])/gi) ?? [])].map(parseIsbn).find(Boolean);
+  return isbn ?? words.slice(0, 150);
+}
+// The words to search for when a StoryGraph link can't be read, such as "Dune by Frank Herbert".
+export const wordsAround = (text) => withoutLinks(text).replace(/^(.+) by /i, '$1 ');
+
 export function isDate(s) {
   if (!/^\d{4}-\d\d-\d\d$/.test(s ?? '')) return false;
   const d = new Date(`${s}T00:00:00Z`);

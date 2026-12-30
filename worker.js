@@ -1,7 +1,7 @@
 // Cloudflare Workers entry point. Static files in public/ are served by the assets binding.
 import { handleApi } from './src/api.js';
 import { complete } from './src/catalog.js';
-import { lookup, lookupBnf, searchBooks } from './src/lookup.js';
+import { lookup, lookupBnf, readStoryGraph, searchBooks } from './src/lookup.js';
 
 export default {
   fetch(request, env) {
@@ -13,6 +13,7 @@ export default {
       allow: async (kind, key) => (await (kind === 'auth' ? env.AUTH_LIMIT : env.LOOKUP_LIMIT).limit({ key })).success,
       lookup: (isbns) => lookup(isbns, { googleKey: env.GOOGLE_BOOKS_KEY }),
       search: (text, lang) => searchBooks(text, { lang, googleKey: env.GOOGLE_BOOKS_KEY }),
+      storyGraph: readStoryGraph,
     });
   },
 

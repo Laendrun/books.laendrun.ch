@@ -39,6 +39,12 @@ On a phone whose browser can read barcodes, such as Chrome on Android, the "Scan
 
 The site can be installed as an app, from "Compte" or from the browser's menu. It also opens without a connection.
 
+## Sharing to the app
+
+Once the site is installed on Android with Chrome, "Biblio" is in the share menu of other apps (`share_target` in `public/manifest.json`). A shared StoryGraph link or ISBN opens the search on that book. Other shared text is searched as a title. Safari on iPhone doesn't offer this, but pasting a StoryGraph link in the search box does the same.
+
+StoryGraph has no API, so the server reads the ISBN from the book's public page (`readStoryGraph` in `src/lookup.js`). If the page has no ISBN, the title and author are searched. If the page can't be read, the words shared with the link are.
+
 ## Offline
 
 `public/sw.js` keeps a copy of the site's files, and the page keeps the last version of the signed-in person's books. Offline, someone can look at their books, save the page they are at, and start or finish a book. Adding books and every other change need a connection. Cover images aren't kept, so the drawn covers show instead.

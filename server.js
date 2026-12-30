@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from './src/api.js';
 import { complete } from './src/catalog.js';
-import { lookup, lookupBnf, searchBooks } from './src/lookup.js';
+import { lookup, lookupBnf, readStoryGraph, searchBooks } from './src/lookup.js';
 import { wrap } from './src/wrap.js';
 
 const here = (path) => new URL(path, import.meta.url);
@@ -19,6 +19,7 @@ const ctx = {
   allow: async () => true,
   lookup: (isbns) => lookup(isbns, { googleKey: process.env.GOOGLE_BOOKS_KEY }),
   search: (text, lang) => searchBooks(text, { lang, googleKey: process.env.GOOGLE_BOOKS_KEY }),
+  storyGraph: readStoryGraph,
 };
 if (!ctx.invite) console.warn('INVITE_CODE is not set, so nobody can create an account.');
 

@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, shelves, splitKnown, withStatus, yearFeats } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, storyGraphId, withStatus, wordsAround, yearFeats } from './books.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -33,6 +33,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)'), night = () => dark.matc
 let statYear = null; // the year chosen on the statistics page, 0 for all years, or null for the latest one
 let statTable = false; // whether its table is open
 let shared = null; // the books that people here already entered, for the text in the search box: { q, lang, books }, without `books` while waiting
+let link = null; // the StoryGraph link being read: { q, message }, with `message` if that failed
 let found = null; // the result of the last ISBN lookup: { isbn, state: 'wait' | 'none' | 'ok' | 'error', book, message }
 
 // ---------- Server ----------
@@ -545,6 +546,7 @@ function results() {
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
   } else if (/^[\d\s-]{9,}[\dx]?$/i.test(q)) html = '<h2>Cet ISBN n’est pas complet</h2><p>Il a 10 ou 13 chiffres. Vérifie qu’il n’en manque pas et qu’aucun n’est inversé.</p>';
   if (offline) return `<div class="found">${own ? html : '<h2>Aucun de tes livres ne correspond</h2>'}<p>Hors ligne, seuls tes livres sont cherchés. Pour en ajouter un, attends le retour de la connexion.</p></div>`;
+  if (storyGraphId(q)) return `<div class="found">${link?.q === q && link.message ? `<h2>Le lien n’a pas pu être ouvert</h2><p>${esc(link.message)}</p>` : '<p>Lecture du lien StoryGraph…</p>'}</div>`;
   if (!isbn && !/^[\d\s-]{9,}[\dx]?$/i.test(q)) {
     if (sharedBooks(q).length) html += `<h2>Dans la bibliothèque partagée</h2>${offers(shared.books)}`;
     html += others(q);
@@ -569,12 +571,48 @@ async function searchShared(q) {
   if (shared === mine && mine.books.length) redraw();
 }
 
+// Replaces a StoryGraph link in the search box by the ISBN on its page, or else by the title, and searches for that.
+async function openLink(q) {
+  if (link?.q === q && !link.message) return;
+  const mine = (link = { q });
+  redraw();
+  let next;
+  try {
+    const { isbn, title, author } = await api(`storygraph?id=${storyGraphId(q)}`);
+    next = isbn || `${title.split(':')[0]} ${author}`.trim().slice(0, 150);
+    if (!next) mine.message = 'La page StoryGraph ne donne ni ISBN ni titre. Cherche le livre par son titre.';
+  } catch (err) {
+    next = wordsAround(q);
+    mine.message = err.message;
+  }
+  if (link !== mine) return;
+  link = next ? null : mine;
+  if ($('#q').value.trim() !== q) return;
+  if (!next) return redraw();
+  $('#q').value = next;
+  search();
+  searchTitles(); // does nothing for an ISBN
+}
+
+// Something shared from another app arrives as /?title=…&text=…&url=…, see share_target in manifest.json.
+// It waits here until the books are loaded, also while someone signs in first.
+let handedOver = sharedSearch(Object.fromEntries(new URLSearchParams(location.search)));
+if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+function openShared() {
+  if (!handedOver) return;
+  $('#q').value = handedOver;
+  handedOver = '';
+  search();
+  if (!storyGraphId($('#q').value)) searchTitles();
+}
+
 let typing;
 async function search() {
   redraw();
   const q = $('#q').value.trim(), isbn = parseIsbn(q);
   clearTimeout(typing);
   if (offline) return;
+  if (storyGraphId(q)) return void openLink(q);
   if (!isbn && !/^[\d\s-]+$/.test(q)) return void (typing = setTimeout(searchShared, 200, q));
   if (!isbn || found?.isbn === isbn || [...books.values()].some((b) => b.isbn === isbn)) return;
   typing = setTimeout(async () => {
@@ -862,6 +900,7 @@ async function enter(patience) {
   found = titles = shared = null;
   await load(patience);
   redraw();
+  openShared();
   if (queue.length) reconnect();
 }
 
@@ -1134,5 +1173,6 @@ try {
     queue = waiting();
     ({ books } = replayAll(saved, queue));
     redraw();
+    openShared();
   } else $('#main').innerHTML = '<div class="empty"><h2>Impossible de charger tes livres pour l’instant</h2><p>Ils sont bien enregistrés en ligne. Vérifie ta connexion, puis recharge la page.</p></div>';
 }

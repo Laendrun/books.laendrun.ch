@@ -77,6 +77,28 @@ export async function lookup(isbns, { googleKey, get = fetch } = {}) {
   return found;
 }
 
+// Reads the ISBN, title and first author on a book's public StoryGraph page. StoryGraph has no API.
+export async function readStoryGraph(id, { get = fetch } = {}) {
+  let html;
+  try {
+    const res = await get(`https://app.thestorygraph.com/books/${id}`, { headers: { 'user-agent': 'Bookshelf (personal reading tracker)', accept: 'text/html' }, signal: AbortSignal.timeout(10000) });
+    if (res.status === 404) throw new Error('not found');
+    if (!res.ok) throw new Error(`StoryGraph answered ${res.status}`);
+    html = await res.text();
+  } catch (err) {
+    console.error(err);
+    throw Object.assign(new Error(err.message === 'not found' ? 'StoryGraph ne connaît pas ce livre.' : 'La page StoryGraph n’a pas pu être lue. Cherche le livre par son titre ou son ISBN.'), { status: 502 });
+  }
+  const text = (part) => plain((part ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const block = html.slice(Math.max(0, html.indexOf('book-title-author-and-series')));
+  return {
+    // Books without an ISBN have another code or "None" here.
+    isbn: parseIsbn(/^\s*[\dX-]+/i.exec(text(/ISBN\/UID:([\s\S]*?)<\/p>/.exec(html)?.[1]))?.[0]),
+    title: text(/<h3[^>]*>([\s\S]*?)<\/h3>/.exec(block)?.[1]),
+    author: text(/<a[^>]*href="\/authors\/[^>]*>([\s\S]*?)<\/a>/.exec(block)?.[1]),
+  };
+}
+
 // Finds books by title, author or both. Only editions with an ISBN are returned, the best matches first.
 // `lang` is a key of LANGS, or empty for every language.
 export async function searchBooks(text, { lang = '', googleKey, get = fetch } = {}) {

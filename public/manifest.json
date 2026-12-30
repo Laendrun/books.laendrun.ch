@@ -6,6 +6,11 @@
   "lang": "fr",
   "start_url": "/",
   "scope": "/",
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "display": "standalone",
   "background_color": "#f3a797",
   "theme_color": "#f3a797",
