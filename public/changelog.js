@@ -1,6 +1,7 @@
 // What changed in each version, for "Nouveautés" under Compte. The newest comes first, and its number is the
 // version of the site. Each change that people can notice adds one entry at the top.
 export const CHANGES = [
+  [23, '2026-12-30', 'Lien vers mes autres outils', 'Compte contient un lien vers tools.laendrun.ch, où se trouvent mes autres outils.'],
   [22, '2026-12-30', 'Correction du choix de la période', 'Le menu Période de la page Stats fonctionne de nouveau.'],
   [21, '2026-12-30', 'Version et nouveautés', 'Compte montre la version du site, dit si c’est la dernière, et liste ce qui a changé.'],
   [20, '2026-12-30', 'Partager un ISBN vers l’appli', 'Sur Android, sélectionne un ISBN dans une autre appli, puis choisis Partager et Biblio : la recherche s’ouvre sur ce livre.'],

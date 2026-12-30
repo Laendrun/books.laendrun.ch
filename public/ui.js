@@ -789,6 +789,7 @@ function settings() {
     <details><summary>Obtenir un nouveau code de secours</summary><form class="fields" data-account="recovery"><p>L’ancien code ne fonctionnera plus.</p><label>Mot de passe actuel<input id="pw-rec" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Obtenir un nouveau code</button></div></form></details>
     <details><summary>Supprimer ton compte</summary><form class="fields" data-account="delete-account"><p>Ton compte et tous tes livres seront supprimés définitivement. Télécharge d’abord tes livres si tu veux les garder.</p><label>Mot de passe actuel<input id="pw-del" name="now" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><div><button class="main">Supprimer mon compte et mes livres</button></div></form></details></div>
   ${installRow()}
+  <div class="row"><h3>D’autres outils</h3><p>Retrouve mes autres petits outils sur <a href="https://tools.laendrun.ch" target="_blank" rel="noopener">tools.laendrun.ch</a>.</p></div>
   <div class="row"><button data-logout>Se déconnecter</button></div></div>`;
   if (!d.open) d.showModal();
   if (!offline) checkVersion();
