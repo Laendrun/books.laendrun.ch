@@ -1,8 +1,6 @@
 // What changed in each version, for "Nouveautés" under Compte. The newest comes first, and its number is the
 // version of the site. Each change that people can notice adds one entry at the top.
 export const CHANGES = [
-  [31, '2026-12-31', 'Lien vers l’ABCDé retiré', 'La fenêtre d’un livre ne montre plus le lien vers le catalogue de la bibliothèque : il ne trouvait que l’édition exacte.'],
-  [30, '2026-12-31', 'Chercher un livre à la bibliothèque', 'Ouvre un livre et touche « Chercher dans le catalogue de l’ABCDé » pour voir s’il est disponible à La Tour-de-Peilz.'],
   [29, '2026-12-31', 'Livres à rendre à la bibliothèque', 'Ouvre un livre emprunté et note quand il faut le rendre. « En cours » montre tous les livres à rendre, le plus urgent en premier. Touche « Rendu » quand c’est fait. Cette date reste privée.'],
   [28, '2026-12-31', 'Séries dans la bibliothèque partagée', 'La série et le tome sont partagés avec le reste des informations d’un livre. Ils sont déjà remplis quand quelqu’un ajoute ce livre, et la recherche trouve aussi le nom d’une série.'],
   [27, '2026-12-31', 'Le jour et la nuit selon l’heure', 'De 7 h à 21 h, les chats sont réveillés. De 21 h à 7 h, c’est la nuit sur les étagères. Dans Compte, tu peux changer ces heures, ou suivre le thème de l’appareil.'],
