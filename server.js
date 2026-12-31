@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from './src/api.js';
 import { complete } from './src/catalog.js';
+import { checkLibrary } from './src/library.js';
 import { lookup, lookupBnf, searchBooks } from './src/lookup.js';
 import { wrap } from './src/wrap.js';
 
@@ -23,7 +24,7 @@ const ctx = {
 if (!ctx.invite) console.warn('INVITE_CODE is not set, so nobody can create an account.');
 
 // Completes books once an hour. On Cloudflare this runs at night instead.
-setInterval(() => complete({ ...ctx, lookupBnf }).catch(console.error), 3_600_000);
+setInterval(() => complete({ ...ctx, lookupBnf }).then(() => checkLibrary(ctx)).catch(console.error), 3_600_000);
 
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', json: 'application/json' };
 const headers = Object.fromEntries(

@@ -18,6 +18,7 @@ let saved = new Map(); // the books as the server last sent them
 let queue = []; // progress that the server doesn't have yet, see replay() in books.js
 let offline = false; // whether the server was out of reach the last time
 let me = null;
+let library = {}, libraryAt = 0; // what the communal library said about the books to read, by ISBN, and when this page asked
 let titles = null; // the result of the last title search: { q, state: 'wait' | 'ok' | 'error', books, message }
 let lang = 'fr'; // the language of the title search, or '' for all. This device remembers it.
 try {
@@ -115,6 +116,21 @@ async function load(patience) {
   saved = new Map(list.map((b) => [b.id, b]));
   queue = waiting();
   refresh();
+  askLibrary();
+}
+// Asks what the nightly check found at the communal library, at most once an hour. The books show without waiting for it.
+async function askLibrary() {
+  if (Date.now() - libraryAt < 3_600_000) return;
+  libraryAt = Date.now();
+  const who = me;
+  try {
+    const { found } = await api('library', null, 'GET', PATIENCE);
+    if (me !== who) return;
+    library = found;
+    if (Object.keys(library).length) redrawQuietly();
+  } catch {
+    if (me === who) libraryAt = 0;
+  }
 }
 // To call after each change to `saved` or `queue`.
 function refresh() {
@@ -460,6 +476,14 @@ function toReturn() {
   return list.length ? `<section class="loans"><h2>À rendre à la bibliothèque</h2><ul>${list.map((b) => `<li><div><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3>${dueLine(b)}</div>${returnButton(b)}</li>`).join('')}</ul></section>` : '';
 }
 
+// Whether the communal library has a book to read on its shelves, or nothing if it doesn't have it.
+function libraryLine(b, more = '') {
+  const l = b.status === 'toread' && !b.due && library[b.isbn];
+  return l ? `<p class="${l.free ? 'free' : 'soft'}">${l.free ? 'Disponible à la bibliothèque' : `À la bibliothèque : ${esc(l.status)}`}${more && ` (${more})`}</p>` : '';
+}
+const LIBRARY = 'https://abcdelatour.ch/NetBiblio/search/simple/submitstartpage?Request.SearchField=W&Request.SearchTerm=';
+const libraryLink = (b) => (b.isbn ? `<p class="lookup"><a href="${esc(LIBRARY + b.isbn)}" target="_blank" rel="noopener noreferrer">Chercher dans le catalogue de l’ABCDé</a></p>` : '');
+
 // ---------- Views ----------
 
 const VIEWS = {
@@ -480,7 +504,7 @@ const VIEWS = {
   toread() {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
     if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
-    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${isAgain(b) ? `<p class="soft">${already(b)}</p>` : ''}${dueLine(b)}<button class="go" data-status="reading" data-id="${esc(b.id)}">${isAgain(b) ? 'Relire' : 'Commencer'}</button></li>`).join('')}</ul>`;
+    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${isAgain(b) ? `<p class="soft">${already(b)}</p>` : ''}${dueLine(b)}${libraryLine(b)}<button class="go" data-status="reading" data-id="${esc(b.id)}">${isAgain(b) ? 'Relire' : 'Commencer'}</button></li>`).join('')}</ul>`;
     const group = (key, title, count, items) => `<details class="group" data-group="${esc(key)}"${closed.has(key) ? '' : ' open'}><summary><h2>${title}</h2><span class="soft">${count}</span></summary>${pile(items)}</details>`;
     const names = seriesNames(list), alone = list.filter((b) => !b.series);
     if (!names.length) return pile(list);
@@ -788,7 +812,7 @@ function details(b) {
     ${open.log.length ? `<ul class="log${later}>${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
   ${b.reads.length || b.status === 'read' ? `<section class="${later}><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
     ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
-  <section class="${later}><h3>Emprunt à la bibliothèque</h3><div class="dates"><label>À rendre le<input type="date" id="due" name="due" value="${esc(b.due)}"></label></div><div class="acts loan" id="loan">${loan(b)}</div></section>
+  <section class="${later}><h3>Emprunt à la bibliothèque</h3>${library[b.isbn] ? libraryLine(b, `vérifié le ${nice(library[b.isbn].checked.slice(0, 10))}`) : ''}${libraryLink(b)}<div class="dates"><label>À rendre le<input type="date" id="due" name="due" value="${esc(b.due)}"></label></div><div class="acts loan" id="loan">${loan(b)}</div></section>
   <section class="stack${later}><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack${later}><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
@@ -1111,6 +1135,8 @@ function leave() {
   books = new Map();
   saved = new Map();
   queue = [];
+  library = {};
+  libraryAt = 0;
   $('#q').value = '';
   gate();
 }

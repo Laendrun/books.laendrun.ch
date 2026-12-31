@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
-import { probe } from '../src/library.js';
+import { askLibrary, checkLibrary, parseLibrary } from '../src/library.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
 import { arrange, borrowed, calendar, cleanBook, daysLeft, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats, yearReview } from '../public/books.js';
@@ -664,18 +664,38 @@ test('night by the clock', async () => {
   assert.deepEqual(['light', 'dark', 'device'].map((t) => run(t, '23:00')), ['light', 'dark', undefined]);
 });
 
-test('the library test follows the first result, keeps cookies and stays on the site', async () => {
+const libraryPage = (...rows) => `<html class="wo-classic" lang="fr"><title>R&#233;sultat de recherche pour &quot;9782070360024&quot;</title>${rows.map(([status, title = 'L&#39;&#233;tranger'], i) => `<tr id="wo-row_${i}" class="active-row">
+  <td rowspan="2"><a href="/NetBiblio/search/fullview?fvIndex=1"><img class="wo-cover" src="x" title="" /></a></td><td>Camus, Albert<br /><a href="/NetBiblio/search/fullview?a=1&fvIndex=1" rel="nofollow">${title}</a></td><td>2013</td><td>Livre<br />Adultes</td><td><img class="wo-disposability-icon" src="x.png" title="${status}" alt="${status}" /></td>
+</tr><tr id="wo-row_${i}_detail"><td></td></tr>`).join('')}</html>`;
+
+test('reading the library’s answer', async () => {
+  const isbn = '9782070360024';
+  assert.deepEqual(parseLibrary(libraryPage(['emprunt&#233;']), isbn), { status: 'emprunté', facts: { isbn, title: "L'étranger", authors: 'Albert Camus', published: '2013' } });
+  assert.deepEqual(parseLibrary(libraryPage(['emprunté'], ['disponible']), isbn), { status: 'disponible', facts: null });
+  assert.deepEqual(parseLibrary(libraryPage(), isbn), { status: '', facts: null });
+  assert.throws(() => parseLibrary('<html>Maintenance</html>', isbn));
+  await assert.rejects(askLibrary(isbn, { get: async () => new Response('', { status: 403 }) }), /403/);
+});
+
+test('nightly check of the library', async () => {
+  const { browser, db, sql } = app();
+  const a = browser(), b = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await b('signup', { name: 'other', secret: secret('b'), invite: 'let-me-in' });
+  const isbns = Array.from({ length: 6 }, (_, i) => { for (let d = 0; d < 10; d++) if (parseIsbn(`97820000000${i}${d}`)) return `97820000000${i}${d}`; });
+  const mk = (isbn, f) => newBook({ title: 't', isbn, ...f }, '2026-01-01');
+  await a('books', { books: [...isbns.slice(0, 5).map((i) => mk(i)), mk(isbns[5], { status: 'read' }), mk('')] });
+  await b('books', { books: [mk(isbns[0])] });
   const asked = [];
-  const answers = [
-    new Response('', { status: 302, headers: { location: '/NetBiblio/search/shortview?id=7', 'set-cookie': 'sid=abc; Path=/; HttpOnly' } }),
-    new Response('<a href="/NetBiblio/search/fullview?id=7&amp;fvIndex=1">x</a>'),
-    new Response('Disponible'),
-  ];
-  const text = await probe('9782070360024', { get: async (url, o) => (asked.push([url, o.headers.cookie]), answers.shift()) });
-  assert.deepEqual(asked.slice(1), [['https://abcdelatour.ch/NetBiblio/search/shortview?id=7', 'sid=abc'], ['https://abcdelatour.ch/NetBiblio/search/fullview?id=7&fvIndex=1', 'sid=abc']]);
-  assert.match(text, /Disponible$/);
-  const away = await probe('9782070360024', { get: async () => new Response('', { status: 302, headers: { location: 'https://example.com/' } }) });
-  assert.match(away, /another site/);
-  assert.match(await probe('9782070360024', { get: async () => { throw new Error('reset'); } }), /reset/);
-  assert.equal((await app().browser()('library-test?isbn=9782070360024')).status, 401);
+  const env = { db, pause: 0, now: new Date('2026-12-31T01:05:00Z'), ask: async (isbn) => (asked.push(isbn), { status: ['disponible', 'emprunté'][isbns.indexOf(isbn)] ?? '', facts: null }) };
+  console.error = () => {};
+  assert.equal(await checkLibrary({ ...env, ask: async () => { throw new Error('down'); } }), 0);
+  assert.deepEqual([await checkLibrary(env), await checkLibrary(env), await checkLibrary(env)], [4, 1, 0]);
+  assert.deepEqual(asked.toSorted(), isbns.slice(0, 5)); // each once, and not the read one
+  const checked = '2026-12-31T01:05:00.000Z';
+  assert.deepEqual((await a('library')).found, { [isbns[0]]: { status: 'disponible', free: true, checked }, [isbns[1]]: { status: 'emprunté', free: false, checked } });
+  assert.deepEqual(Object.keys((await b('library')).found), [isbns[0]]);
+  assert.equal((await browser()('library')).status, 401);
+  assert.deepEqual(sql.prepare('PRAGMA table_info(library)').all().map((c) => c.name), ['isbn', 'status', 'checked']);
+  assert.equal(await checkLibrary({ ...env, now: new Date('2027-01-01T01:05:00Z') }), 4);
 });

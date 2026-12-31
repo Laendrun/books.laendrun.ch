@@ -81,6 +81,16 @@ One made before series were shared needs this once, also before the new code is 
 
     npx wrangler@4 d1 execute bookshelf --remote --file migrations/2026-12-31-series.sql
 
+## The communal library
+
+Between 1:05 and 3:55 UTC, `src/library.js` searches for the ISBNs of books in "À lire" in the catalogue of the library of La Tour-de-Peilz (ABCDé), and "À lire" shows if they are available. It searches for 4 books every 10 minutes, 3 seconds apart, so up to 72 a night. With more than that, those that waited longest go first. At the first problem it stops until the next run.
+
+It finds only the exact edition with that ISBN. The catalogue's pages ask robots not to follow their links, so only the answer to a search is read. The return date and the shelf are on the book's own page, which a link opens.
+
+The `library` table keeps the answer for each ISBN, but not who wants to read it. A database made before this needs it once, before the new code is deployed:
+
+    npx wrangler@4 d1 execute bookshelf --remote --file migrations/2026-12-31-library.sql
+
 ## Accounts
 
 - The browser turns the password into a slow hash (PBKDF2, 600,000 rounds) and sends that. The server stores a hash of it. It never sees the password.
