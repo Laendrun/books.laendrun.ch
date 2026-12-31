@@ -3,7 +3,7 @@
 @font-face{font-family:Antonio;src:url(fonts/antonio.woff2);font-weight:100 700;font-display:swap}
 @font-face{font-family:"Young Serif";src:url(fonts/young-serif.woff2);font-display:swap}
 :root{color-scheme:light dark;--wall:light-dark(#f3a797,#3b1626);--ink:light-dark(#2a1020,#fbe6df);--paper:light-dark(#fff6f1,#54243a);--soft:light-dark(#6b3a45,#dcaeb0);--line:light-dark(#dcaea3,#7c4660);--act:light-dark(#1f3fbf,#ffc83d);--on-act:light-dark(#fff,#2a1020);--wood:light-dark(#8a4b25,#7a4325);--lip:light-dark(#a9622f,#96562f);--back:light-dark(#6a3418,#24101a)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-theme=light]{color-scheme:only light}:root[data-theme=dark]{color-scheme:only dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--wall);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
