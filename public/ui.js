@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, calendar, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isAgain, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, timesRead, whichRead, withStatus, withoutAgain, yearFeats, yearReview } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, borrowed, calendar, cleanBook, daysLeft, fillMissing, fold, fromStoryGraph, inSeries, isAgain, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, timesRead, whichRead, withStatus, withoutAgain, yearFeats, yearReview } from './books.js';
 import { CHANGES, VERSION } from './changelog.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
@@ -447,6 +447,19 @@ const place = (b) => {
   return b.pages && of === b.pages ? `Page ${p} sur ${of}, ${percent} %` : `${percent} %`;
 };
 
+// When a borrowed book has to be back at the library, or nothing for the other books.
+function dueLine(b) {
+  if (!b.due) return '';
+  const n = daysLeft(b.due, today()), when = n < 0 ? `en retard de ${many(-n, 'jour')}` : ['aujourd’hui', 'demain'][n] ?? `dans ${n} jours`;
+  return `<p class="due${n < 0 ? ' error' : ''}">À rendre le ${nice(b.due)}, ${when}</p>`;
+}
+const returnButton = (b) => `<button data-returned="${esc(b.id)}" aria-label="Rendu : ${esc(b.title)}"${offline ? ' disabled' : ''}>Rendu</button>`;
+const loan = (b) => (b.due ? dueLine(b) + returnButton(b) : '');
+function toReturn() {
+  const list = borrowed([...books.values()]);
+  return list.length ? `<section class="loans"><h2>À rendre à la bibliothèque</h2><ul>${list.map((b) => `<li><div><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3>${dueLine(b)}</div>${returnButton(b)}</li>`).join('')}</ul></section>` : '';
+}
+
 // ---------- Views ----------
 
 const VIEWS = {
@@ -460,14 +473,14 @@ const VIEWS = {
   },
   reading() {
     const list = inProgress();
-    if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
-    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}${isAgain(b) ? `<p class="soft">Relecture (${timesRead(b) + 1}e lecture)</p>` : ''}
-      <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
+    if (!list.length) return toReturn() + empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
+    return `${toReturn()}<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}${isAgain(b) ? `<p class="soft">Relecture (${timesRead(b) + 1}e lecture)</p>` : ''}
+      <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${dueLine(b)}${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
   },
   toread() {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
     if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
-    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${isAgain(b) ? `<p class="soft">${already(b)}</p>` : ''}<button class="go" data-status="reading" data-id="${esc(b.id)}">${isAgain(b) ? 'Relire' : 'Commencer'}</button></li>`).join('')}</ul>`;
+    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${isAgain(b) ? `<p class="soft">${already(b)}</p>` : ''}${dueLine(b)}<button class="go" data-status="reading" data-id="${esc(b.id)}">${isAgain(b) ? 'Relire' : 'Commencer'}</button></li>`).join('')}</ul>`;
     const group = (key, title, count, items) => `<details class="group" data-group="${esc(key)}"${closed.has(key) ? '' : ' open'}><summary><h2>${title}</h2><span class="soft">${count}</span></summary>${pile(items)}</details>`;
     const names = seriesNames(list), alone = list.filter((b) => !b.series);
     if (!names.length) return pile(list);
@@ -602,7 +615,7 @@ function results() {
   const isbn = parseIsbn(q);
   const words = fold(q).split(' ');
   const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words[0] && words.every((w) => fold(`${b.title} ${b.authors} ${b.isbn} ${b.series ?? ''}`).includes(w))));
-  const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}${isAgain(b) ? `, ${already(b).toLowerCase()}` : ''}</p></div></li>`).join('');
+  const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}${isAgain(b) ? `, ${already(b).toLowerCase()}` : ''}</p>${dueLine(b)}</div></li>`).join('');
   let html = '';
   if (own) html = `<h2>${isbn ? 'Tu as déjà ce livre' : 'Dans tes livres'}</h2><ul class="cards">${own}</ul>`;
   else if (isbn && found?.isbn === isbn) {
@@ -775,6 +788,7 @@ function details(b) {
     ${open.log.length ? `<ul class="log${later}>${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
   ${b.reads.length || b.status === 'read' ? `<section class="${later}><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
     ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
+  <section class="${later}><h3>Emprunt à la bibliothèque</h3><div class="dates"><label>À rendre le<input type="date" id="due" name="due" value="${esc(b.due)}"></label></div><div class="acts loan" id="loan">${loan(b)}</div></section>
   <section class="stack${later}><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack${later}><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
@@ -1142,6 +1156,7 @@ document.addEventListener('click', async (e) => {
   else if ('remove' in s) await inTurn(() => remove(id));
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
   else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
+  else if (s.returned) await edit(s.returned, (b) => void (b.due = null), (b) => `« ${b.title} » est rendu`);
   else if (s.paint) await edit(id, (b) => void (b[s.paint] = s.value), 'Couleur enregistrée');
   else if ('unagain' in s) await edit(id, withoutAgain, 'Relecture annulée. Tes lectures précédentes sont gardées.');
   else if (s.series) {
@@ -1223,7 +1238,7 @@ document.addEventListener('change', (e) => {
     edit(id, (b) => void Object.assign(b, { series: known ?? name, volume: name ? b.volume : null }), name ? 'Série enregistrée' : 'Retiré de la série');
   }
   if (el.id === 'volume') edit(id, (b) => void (b.volume = value.trim()), 'Tome enregistré');
-  if (el.dataset.read) {
+  if (isDay(el)) {
     // Browsers report a change for each digit typed in a date. So a typed date is saved on leaving the
     // field or pressing Enter, and a date picked in the calendar after a short pause.
     clearTimeout(el.timer);
@@ -1231,19 +1246,21 @@ document.addEventListener('change', (e) => {
     if (!('typed' in el.dataset)) el.timer = setTimeout(saveDate, 500, el);
   }
 });
+const isDay = (el) => el.matches?.('#book input[type=date]');
 document.addEventListener('keydown', (e) => {
-  if (!e.target.dataset?.read) return;
+  if (!isDay(e.target)) return;
   if (e.key === 'Enter') e.target.blur();
   else if (e.key !== 'Tab') (e.target.dataset.typed = ''), clearTimeout(e.target.timer);
 });
 document.addEventListener('focusout', (e) => {
-  if (e.target.dataset?.read) saveDate(e.target);
+  if (isDay(e.target)) saveDate(e.target);
   if ($('#book').contains(e.target)) setTimeout(() => late && inTurn(redraw));
 });
 
 function saveDate(el) {
   clearTimeout(el.timer);
   const { value, name, dataset } = el, id = $('#book').dataset.id, i = +dataset.read;
+  const before = (name === 'due' ? books.get(id)?.due : books.get(id)?.reads[i]?.[name]) ?? '';
   // A half-typed date reads as empty. Only a field that was really cleared may remove a date.
   const half = el.validity.badInput || (value && value < '1900');
   if (!('dirty' in dataset) && !half) return;
@@ -1251,10 +1268,14 @@ function saveDate(el) {
   delete dataset.typed;
   if (half) {
     toast('Date incomplète : elle n’a pas été enregistrée.');
-    el.value = books.get(id)?.reads[i]?.[name] ?? '';
+    el.value = before;
     return;
   }
-  if ((books.get(id)?.reads[i]?.[name] ?? '') === value) return;
+  if (before === value) return;
+  if (name === 'due') return void edit(id, (b) => void (b.due = value || null), value ? 'Date de retour enregistrée' : 'Date de retour supprimée').then(() => {
+    // The rest of the window waits while the field has the focus, see details().
+    if ($('#book').dataset.id === id && $('#loan')) $('#loan').innerHTML = loan(books.get(id));
+  });
   edit(id, (b) => {
     const r = b.reads[i];
     r[name] = value || null;
@@ -1305,7 +1326,7 @@ function peek(el) {
   box.hidden = !b;
   if (!b) return;
   const read = b.reads.find((r) => r.end && r.end === el.dataset.end);
-  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}${read && whichRead(b, read) > 1 ? ` (${whichRead(b, read)}e lecture)` : ''}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
+  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}${read && whichRead(b, read) > 1 ? ` (${whichRead(b, read)}e lecture)` : ''}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}${dueLine(b)}</div>`;
   float(el);
 }
 function float(el) {

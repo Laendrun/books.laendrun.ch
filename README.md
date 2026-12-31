@@ -4,6 +4,8 @@ A personal reading tracker with three categories: to read, reading and read. Fin
 
 A read book can be read again, alone or with its whole series. Each reading keeps its own dates and progress, stands on the shelf of its own year, and counts in that year's statistics. The rating and the comments belong to the book, not to one reading.
 
+A book borrowed from the library can have the date when it has to be back (`due`). "En cours" lists all borrowed books, whatever their category, the most urgent first, until "Rendu" clears the date. It belongs to the account and never goes into the shared `catalogue` table.
+
 The statistics page shows the books and pages read per month or per year, the most-read authors, the average time to finish a book, and the current and longest streak of days with reading. It uses only the dates, page counts and authors already stored. A book counts on the day it was finished. A day counts for the streak if progress was saved or a book was finished on it.
 
 The reading calendar on the same page has one square a day, darker with more pages (`LEVELS` in `public/books.js`). Pages count on the day they were saved, and the rest of a book on the day it was finished. A book finished without any saved progress leaves a day with unknown pages.
