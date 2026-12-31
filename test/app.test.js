@@ -582,3 +582,14 @@ test('versions', async () => {
   await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
   assert.equal((await a('me')).version, VERSION);
 });
+
+test('night by the clock', async () => {
+  const { readFileSync } = await import('node:fs'), { runInNewContext } = await import('node:vm');
+  const run = (theme, hour) => {
+    const document = { documentElement: { dataset: {} } };
+    runInNewContext(readFileSync(new URL('../public/theme.js', import.meta.url), 'utf8'), { document, localStorage: { getItem: () => theme }, Date: class { getHours() { return hour; } } });
+    return document.documentElement.dataset.theme;
+  };
+  assert.deepEqual([0, 6, 7, 20, 21, 23].map((h) => run(null, h)), ['dark', 'dark', 'light', 'light', 'dark', 'dark']);
+  assert.deepEqual(['light', 'dark', 'device'].map((t) => run(t, 23)), ['light', 'dark', undefined]);
+});

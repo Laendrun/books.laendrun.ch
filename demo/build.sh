@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 rm -rf demo/dist && mkdir -p demo/dist/src
-cp -r public/fonts public/style.css public/ui.js public/books.js public/changelog.js public/decor.js public/review.js public/icon.svg demo/demo.js demo/vendor/sql-asm.js demo/dist/
+cp -r public/fonts public/style.css public/ui.js public/theme.js public/books.js public/changelog.js public/decor.js public/review.js public/icon.svg demo/demo.js demo/vendor/sql-asm.js demo/dist/
 cp schema.sql demo/dist/schema.sql.txt
 cp src/wrap.js demo/dist/src/
 for f in api catalog lookup; do sed "s#'../public/#'../#" src/$f.js > demo/dist/src/$f.js; done

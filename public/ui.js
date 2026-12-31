@@ -29,10 +29,10 @@ let closed = new Set();
 try {
   closed = new Set(JSON.parse(localStorage.getItem('closed') ?? '[]'));
 } catch {}
-// The room is dark when the device uses its dark theme, unless this device chose 'light' or 'dark' under Compte.
+// The clock decides when the room is dark (see theme.js), unless this device chose something else under Compte.
 const SAMSUNG = navigator.userAgent.includes('SamsungBrowser')
-  ? '<p>Le navigateur Samsung peut changer lui-même les couleurs du site. Pour l’éviter, ouvre ses paramètres, puis la page sur l’affichage des pages web et le défilement, puis « Mode sombre », et désactive le mode sombre forcé pour le contenu web. Si la nuit ne s’affiche pas ensuite, choisis « Sombre » ici.</p>' : '';
-const THEMES = { '': 'Comme l’appareil', light: 'Clair', dark: 'Sombre' };
+  ? '<p>Le navigateur Samsung peut changer lui-même les couleurs du site. Pour l’éviter, ouvre ses paramètres, puis la page sur l’affichage des pages web et le défilement, puis « Mode sombre », et désactive le mode sombre forcé pour le contenu web.</p>' : '';
+const THEMES = { '': 'Selon l’heure', device: 'Comme l’appareil', light: 'Clair', dark: 'Sombre' };
 const dark = matchMedia('(prefers-color-scheme: dark)');
 let theme = '';
 try {
@@ -55,8 +55,8 @@ const night = () => isNight;
 // Returns whether it changed between day and night.
 function setTheme() {
   const before = isNight, root = document.documentElement;
-  isNight = theme ? theme === 'dark' : dark.matches || darkened();
-  if (theme || isNight) root.dataset.theme = isNight ? 'dark' : 'light';
+  isNight = theme === 'device' ? dark.matches || darkened() : theme ? theme === 'dark' : isNightHour();
+  if (theme !== 'device' || isNight) root.dataset.theme = isNight ? 'dark' : 'light';
   else delete root.dataset.theme;
   for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = isNight ? '#3b1626' : '#f3a797';
   return isNight !== before;
@@ -402,6 +402,7 @@ addEventListener('resize', tidy);
 const retheme = () => setTheme() && (me ? inTurn(redraw) : tidy());
 dark.addEventListener('change', retheme);
 document.addEventListener('visibilitychange', () => document.hidden || retheme()); // the browser's own darkening has no event
+setInterval(retheme, 60_000); // for the hour
 
 // Stroking a cat makes it purr. Now and then it rolls over instead, or changes places with another cat.
 function pet(el) {
@@ -899,7 +900,7 @@ function settings() {
   const gaps = [...books.values()].filter(incomplete).length;
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas${queue.length ? ', sauf la progression notée hors ligne, qui n’est pas encore envoyée' : ''}.</p>
   <div class="row"><h3>Version ${VERSION}, du ${nice(CHANGES[0].day)}</h3><div class="stack"><p id="version" role="status">${offline ? 'Hors ligne, impossible de savoir s’il y en a une plus récente.' : 'Recherche d’une version plus récente…'}</p><div><button data-news>Voir les nouveautés</button></div></div></div>
-  <div class="row"><h3>Thème</h3><p>Avec le thème sombre, c’est la nuit sur les étagères. Ce choix vaut pour cet appareil.</p>${SAMSUNG}<select id="theme" aria-label="Thème">${Object.entries(THEMES).map(([id, name]) => `<option value="${id}"${id === theme ? ' selected' : ''}>${name}</option>`).join('')}</select></div>
+  <div class="row"><h3>Thème</h3><p>Avec le thème sombre, c’est la nuit sur les étagères. « Selon l’heure » montre le jour de 7 h à 21 h, puis la nuit. Ce choix vaut pour cet appareil.</p>${SAMSUNG}<select id="theme" aria-label="Thème">${Object.entries(THEMES).map(([id, name]) => `<option value="${id}"${id === theme ? ' selected' : ''}>${name}</option>`).join('')}</select></div>
   <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
     <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
   <div class="row"><h3>Couvertures et nombres de pages manquants</h3><p id="gaps">${gaps ? `${many(gaps, 'livre')} avec ISBN à compléter depuis le catalogue en ligne.` : 'Tous les livres avec un ISBN ont leur couverture et leur nombre de pages.'}</p>${gaps ? '<button data-fill>Compléter</button>' : ''}</div>
