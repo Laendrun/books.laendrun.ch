@@ -2,6 +2,7 @@
 import { LANGS, SHARED, cleanBook, inLang, parseIsbn } from '../public/books.js';
 import { VERSION } from '../public/changelog.js';
 import { MOST_KNOWN, findKnown, known, learn, share } from './catalog.js';
+import { probe } from './library.js';
 import { pickBest } from './lookup.js';
 
 const MAX_BOOKS = 5000; // for each account
@@ -219,6 +220,16 @@ async function route(request, ctx) {
       found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '', series: a?.series ?? '', volume: a?.volume ?? null };
     }
     return json({ found });
+  }
+
+  // Temporary: a file that shows how the library's catalogue answers this server.
+  if (call === 'GET library-test') {
+    const isbn = parseIsbn(url.searchParams.get('isbn') ?? '');
+    if (!isbn) fail(400, 'Envoie un ISBN valide.');
+    await limit('lookup', user.id);
+    return new Response(await (ctx.probe ?? probe)(isbn), {
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="library-test.txt"', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' },
+    });
   }
 
   // `known` answers at once with the books that people here entered. `search` also asks the catalogues outside.
