@@ -34,7 +34,7 @@ const SAMSUNG = navigator.userAgent.includes('SamsungBrowser')
   ? '<p>Le navigateur Samsung peut changer lui-même les couleurs du site. Pour l’éviter, ouvre ses paramètres, puis la page sur l’affichage des pages web et le défilement, puis « Mode sombre », et désactive le mode sombre forcé pour le contenu web.</p>' : '';
 const THEMES = { '': 'Selon l’heure', device: 'Comme l’appareil', light: 'Clair', dark: 'Sombre' };
 const dark = matchMedia('(prefers-color-scheme: dark)');
-let theme = '';
+let theme = '', hours = dayHours(); // when the day starts and ends
 try {
   theme = localStorage.getItem('theme') ?? '';
 } catch {}
@@ -55,7 +55,7 @@ const night = () => isNight;
 // Returns whether it changed between day and night.
 function setTheme() {
   const before = isNight, root = document.documentElement;
-  isNight = theme === 'device' ? dark.matches || darkened() : theme ? theme === 'dark' : isNightHour();
+  isNight = theme === 'device' ? dark.matches || darkened() : theme ? theme === 'dark' : isNightHour(hours);
   if (theme !== 'device' || isNight) root.dataset.theme = isNight ? 'dark' : 'light';
   else delete root.dataset.theme;
   for (const m of document.querySelectorAll('meta[name=theme-color]')) m.content = isNight ? '#3b1626' : '#f3a797';
@@ -900,7 +900,8 @@ function settings() {
   const gaps = [...books.values()].filter(incomplete).length;
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Compte</h2><p>Nom d’utilisateur : <b>${esc(me)}</b>. Tes livres (${count(books.size)}) sont enregistrés en ligne : effacer les données du navigateur ne les supprime pas${queue.length ? ', sauf la progression notée hors ligne, qui n’est pas encore envoyée' : ''}.</p>
   <div class="row"><h3>Version ${VERSION}, du ${nice(CHANGES[0].day)}</h3><div class="stack"><p id="version" role="status">${offline ? 'Hors ligne, impossible de savoir s’il y en a une plus récente.' : 'Recherche d’une version plus récente…'}</p><div><button data-news>Voir les nouveautés</button></div></div></div>
-  <div class="row"><h3>Thème</h3><p>Avec le thème sombre, c’est la nuit sur les étagères. « Selon l’heure » montre le jour de 7 h à 21 h, puis la nuit. Ce choix vaut pour cet appareil.</p>${SAMSUNG}<select id="theme" aria-label="Thème">${Object.entries(THEMES).map(([id, name]) => `<option value="${id}"${id === theme ? ' selected' : ''}>${name}</option>`).join('')}</select></div>
+  <div class="row"><h3>Thème</h3><p>Avec le thème sombre, c’est la nuit sur les étagères. Ce choix vaut pour cet appareil.</p>${SAMSUNG}<select id="theme" aria-label="Thème">${Object.entries(THEMES).map(([id, name]) => `<option value="${id}"${id === theme ? ' selected' : ''}>${name}</option>`).join('')}</select>
+    <div class="hours" id="hours"${theme ? ' hidden' : ''}><label>Début du jour<input type="time" data-hour="0" value="${hours[0]}" required></label><label>Début de la nuit<input type="time" data-hour="1" value="${hours[1]}" required></label></div></div>
   <div class="row"><h3>Importer des livres</h3><p>Choisis un export StoryGraph (CSV), ou un fichier téléchargé ici. Les livres que tu as déjà sont ignorés.</p>
     <p class="soft">Sur le site de StoryGraph, va dans « Manage Account », puis « Export StoryGraph Library ».</p><input type="file" id="file" accept=".csv,.json" aria-label="Fichier à importer"><div id="preview" class="stack"></div></div>
   <div class="row"><h3>Couvertures et nombres de pages manquants</h3><p id="gaps">${gaps ? `${many(gaps, 'livre')} avec ISBN à compléter depuis le catalogue en ligne.` : 'Tous les livres avec un ISBN ont leur couverture et leur nombre de pages.'}</p>${gaps ? '<button data-fill>Compléter</button>' : ''}</div>
@@ -1182,6 +1183,15 @@ document.addEventListener('change', (e) => {
     theme = el.value;
     try {
       localStorage.setItem('theme', theme);
+    } catch {}
+    $('#hours').hidden = !!theme;
+    return void retheme();
+  }
+  if (el.dataset.hour) {
+    if (!el.value) return void (el.value = hours[el.dataset.hour]); // it was emptied
+    hours[el.dataset.hour] = el.value.slice(0, 5);
+    try {
+      localStorage.setItem('day', hours.join('-'));
     } catch {}
     return void retheme();
   }
