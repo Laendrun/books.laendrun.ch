@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
+import { probe } from '../src/library.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
 import { arrange, borrowed, calendar, cleanBook, daysLeft, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats, yearReview } from '../public/books.js';
@@ -661,4 +662,20 @@ test('night by the clock', async () => {
   assert.equal(at('07:00-07:00', '03:00', '07:00', '20:00'), 'light light light');
   assert.equal(at('nonsense', '06:59', '07:00'), 'dark light');
   assert.deepEqual(['light', 'dark', 'device'].map((t) => run(t, '23:00')), ['light', 'dark', undefined]);
+});
+
+test('the library test follows the first result, keeps cookies and stays on the site', async () => {
+  const asked = [];
+  const answers = [
+    new Response('', { status: 302, headers: { location: '/NetBiblio/search/shortview?id=7', 'set-cookie': 'sid=abc; Path=/; HttpOnly' } }),
+    new Response('<a href="/NetBiblio/search/fullview?id=7&amp;fvIndex=1">x</a>'),
+    new Response('Disponible'),
+  ];
+  const text = await probe('9782070360024', { get: async (url, o) => (asked.push([url, o.headers.cookie]), answers.shift()) });
+  assert.deepEqual(asked.slice(1), [['https://abcdelatour.ch/NetBiblio/search/shortview?id=7', 'sid=abc'], ['https://abcdelatour.ch/NetBiblio/search/fullview?id=7&fvIndex=1', 'sid=abc']]);
+  assert.match(text, /Disponible$/);
+  const away = await probe('9782070360024', { get: async () => new Response('', { status: 302, headers: { location: 'https://example.com/' } }) });
+  assert.match(away, /another site/);
+  assert.match(await probe('9782070360024', { get: async () => { throw new Error('reset'); } }), /reset/);
+  assert.equal((await app().browser()('library-test?isbn=9782070360024')).status, 401);
 });
