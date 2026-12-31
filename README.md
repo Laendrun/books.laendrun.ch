@@ -2,6 +2,8 @@
 
 A personal reading tracker with three categories: to read, reading and read. Finished books stand on a shelf for each year. The books being read lie open on book stands on this year's shelf, with a bookmark. Books can belong to a series, and the list of books to read is grouped by series. The site is in French.
 
+A read book can be read again, alone or with its whole series. Each reading keeps its own dates and progress, stands on the shelf of its own year, and counts in that year's statistics. The rating and the comments belong to the book, not to one reading.
+
 The statistics page shows the books and pages read per month or per year, the most-read authors, the average time to finish a book, and the current and longest streak of days with reading. It uses only the dates, page counts and authors already stored. A book counts on the day it was finished. A day counts for the streak if progress was saved or a book was finished on it.
 
 Three cats live around the shelves, each in one place on one of the first four bookcases, and change places every day. Each year can also earn 12 decorations for its shelf, from the books and pages read that year, the most books finished in one month, and the longest streak. They are worked out from the books, so nothing extra is stored. The list is `REWARDS` in `public/decor.js`, where the thresholds can be changed.
@@ -49,7 +51,7 @@ Once the site is installed on Android with Chrome, "Biblio" is in the share menu
 
 ## Offline
 
-`public/sw.js` keeps a copy of the site's files, and the page keeps the last version of the signed-in person's books. Offline, someone can look at their books, save the page they are at, and start or finish a book. Adding books and every other change need a connection. Cover images aren't kept, so the drawn covers show instead.
+`public/sw.js` keeps a copy of the site's files, and the page keeps the last version of the signed-in person's books. Offline, someone can look at their books, save the page they are at, and start, finish or read a book again. Adding books and every other change need a connection. Cover images aren't kept, so the drawn covers show instead.
 
 Progress saved offline waits in `localStorage`, apart for each account, as small steps with the day they were made (`replay` in `public/books.js`). Back online, the page loads the latest books, does the steps on them, and saves. So a change made on another device stays, and the day counts for the streak. If two devices saved a page for the same day, the one further in the book is kept.
 

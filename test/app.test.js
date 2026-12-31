@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withProgress, withStatus, yearFeats } from '../public/books.js';
+import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats } from '../public/books.js';
 import { CHANGES, VERSION } from '../public/changelog.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 
@@ -374,7 +374,7 @@ test('statistics', () => {
   assert.deepEqual(all.years, [2026, 2024]);
   assert.deepEqual(all.bars.map((b) => [b.at, b.books, b.pages]), [[2024, 1, 400], [2025, 0, 0], [2026, 2, 400]]);
   assert.deepEqual(all.authors.map((a) => a.books), [2, 2]); // a book read twice counts once, and one without a date counts
-  assert.deepEqual(readingStats([], null, 2026), { years: [], bars: [{ at: 2026, books: 0, pages: 0 }], books: 0, pages: 0, noPages: 0, undated: 0, days: null, timed: 0, authors: [] });
+  assert.deepEqual(readingStats([], null, 2026), { years: [], bars: [{ at: 2026, books: 0, pages: 0 }], books: 0, again: 0, pages: 0, noPages: 0, undated: 0, days: null, timed: 0, authors: [] });
 });
 
 test('streak', () => {
@@ -480,6 +480,40 @@ test('progress made offline', async () => {
   const { browser } = app(), a = browser();
   await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
   assert.equal((await a('books')).name, 'simon');
+});
+
+test('reading again', () => {
+  const read = (end) => ({ start: null, end, log: [] });
+  const b = newBook({ title: 'HP 1', status: 'read', pages: 300, reads: [read('2025-08-01'), read('2024-08-01')] }, '2024-01-01');
+  assert.deepEqual([timesRead(b), isAgain(b), whichRead(b, b.reads[0]), whichRead(b, b.reads[1])], [2, false, 2, 1]);
+
+  // Through "À lire", and to the end: the earlier readings stay on their shelves all the time.
+  const years = (x) => shelves([x], 2026).filter((s) => s.items.length).map((s) => s.year);
+  let c = withStatus(b, 'toread', '2026-07-01');
+  assert.deepEqual([timesRead(c), isAgain(c), years(c)], [2, true, [2025, 2024]]);
+  c = withProgress(withStatus(c, 'reading', '2026-07-02'), 50, '2026-07-02');
+  assert.deepEqual([timesRead(c), isAgain(c), whichRead(c, openRead(c)), years(c)], [2, true, 3, [2025, 2024]]);
+  // Giving up leaves no trace, from both categories.
+  assert.deepEqual(withoutAgain(c), b);
+  assert.deepEqual(withoutAgain(withStatus(b, 'toread', '2026-07-01')), b);
+  assert.deepEqual(withoutAgain(b), b);
+  c = cleanBook(withStatus(c, 'read', '2026-07-09'));
+  assert.deepEqual([timesRead(c), isAgain(c), years(c)], [3, false, [2026, 2025, 2024]]);
+  assert.deepEqual([readingStats([c], 2026, 2026).again, readingStats([c], null, 2026).again, readingStats([b], 2024, 2026).again], [1, 2, 0]);
+
+  // A book read at an unknown time stays on the shelf without a year, and keeps counting as one reading.
+  let u = withStatus(newBook({ title: 'HP 2', status: 'read' }, '2024-01-01'), 'reading', '2026-07-10');
+  assert.deepEqual([timesRead(u), isAgain(u), years(u), openRead(u).start], [1, true, [null], '2026-07-10']);
+  u = cleanBook(withStatus(u, 'read', '2026-07-12'));
+  assert.deepEqual([timesRead(u), years(u), readingStats([u], null, 2026).undated, readingStats([u], 2026, 2026).again], [2, [2026, null], 1, 1]);
+
+  // Offline: doing the step twice starts it once, also if the reading is over by now.
+  const step = { id: b.id, day: '2026-07-02', status: 'reading', again: true, reads: 2 };
+  const once = replay(b, step);
+  assert.equal(once.reads.length, 3);
+  assert.equal(replay(once, step), once);
+  const over = withStatus(once, 'read', '2026-07-05');
+  assert.equal(replay(over, step), over);
 });
 
 test('sharing to the app', () => {
