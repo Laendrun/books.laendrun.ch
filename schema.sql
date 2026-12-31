@@ -30,5 +30,7 @@ CREATE TABLE IF NOT EXISTS catalogue (
   pages INTEGER,
   published TEXT NOT NULL,
   cover TEXT NOT NULL,
-  checked TEXT
+  checked TEXT,
+  series TEXT NOT NULL DEFAULT '',
+  volume REAL
 );

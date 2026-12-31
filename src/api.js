@@ -1,5 +1,5 @@
 // The whole backend, as one fetch-style handler. `db` has the Cloudflare D1 interface.
-import { FACTS, LANGS, cleanBook, inLang, parseIsbn } from '../public/books.js';
+import { LANGS, SHARED, cleanBook, inLang, parseIsbn } from '../public/books.js';
 import { VERSION } from '../public/changelog.js';
 import { MOST_KNOWN, findKnown, known, learn, share } from './catalog.js';
 import { pickBest } from './lookup.js';
@@ -216,7 +216,7 @@ async function route(request, ctx) {
     for (const isbn of isbns) {
       const a = own[isbn], b = news[isbn];
       if (!a?.title && !b) continue;
-      found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '' };
+      found[isbn] = { isbn, title: a?.title || b.title, authors: a?.authors || b?.authors || '', pages: a?.pages ?? b?.pages ?? null, published: a?.published || b?.published || '', cover: a?.cover || b?.cover || '', series: a?.series ?? '', volume: a?.volume ?? null };
     }
     return json({ found });
   }
@@ -239,7 +239,7 @@ async function route(request, ctx) {
     }
     const table = await known(db, news.map((b) => b.isbn));
     const mine = new Set(own.map((b) => b.isbn));
-    const others = pickBest(text, news.filter((b) => !mine.has(b.isbn)).map((b) => ({ ...b, ...Object.fromEntries(FACTS.filter((k) => table[b.isbn]?.[k]).map((k) => [k, table[b.isbn][k]])) })));
+    const others = pickBest(text, news.filter((b) => !mine.has(b.isbn)).map((b) => ({ ...b, ...Object.fromEntries(SHARED.filter((k) => (table[b.isbn]?.[k] ?? '') !== '').map((k) => [k, table[b.isbn][k]])) })));
     return json({ books: [...own, ...others] });
   }
 
