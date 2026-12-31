@@ -124,7 +124,7 @@ export function pickBest(text, books, most = 15) {
     byIsbn.set(b.isbn, had ? { ...had, authors: had.authors || b.authors, pages: had.pages ?? b.pages, published: had.published || b.published, cover: had.cover || b.cover } : b);
   }
   const score = (b) => {
-    const title = fold(b.title), main = title.split(' ').filter((w) => w.length > 2), all = ` ${title} ${fold(b.authors)} `;
+    const title = fold(b.title), main = title.split(' ').filter((w) => w.length > 2), all = ` ${title} ${fold(b.authors)} ${fold(b.series ?? '')} `;
     if (!words.every((w) => all.includes(` ${w}`))) return -1;
     // For "camus étranger", the novel comes before the books about it.
     const exact = title === wanted || (main.length && main.every((w) => words.includes(w)));

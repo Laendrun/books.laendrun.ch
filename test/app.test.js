@@ -197,7 +197,7 @@ test('shared information', async () => {
   const isbn = '9782374483900';
   const mine = newBook({ title: 'Le mariage parfait', isbn, authors: 'Jeneva Rose', notes: 'private', manual: ['title', 'authors'] }, '2026-01-01');
   await a('books', { books: [mine] });
-  assert.deepEqual((await b(`lookup?isbn=${isbn}`)).found[isbn], { isbn, title: 'Le mariage parfait', authors: 'Jeneva Rose', pages: null, published: '', cover: '' });
+  assert.deepEqual((await b(`lookup?isbn=${isbn}`)).found[isbn], { isbn, title: 'Le mariage parfait', authors: 'Jeneva Rose', pages: null, published: '', cover: '', series: '', volume: null });
   // Automatic values only fill gaps. Typed ones replace.
   const theirs = newBook({ title: 'LE MARIAGE', isbn, pages: 375, cover: 'https://x.test/c.jpg' }, '2026-01-01');
   await b('books', { books: [theirs] });
@@ -293,11 +293,51 @@ test('search in the shared library', async () => {
   assert.deepEqual(await find('ecoeurant ete sarka unal'), [isbns[2]]);
   assert.deepEqual(await find('...'), []);
   // Only facts about the book, never whose it is.
-  assert.deepEqual(Object.keys((await b('known?q=neige')).books[0]).sort(), ['authors', 'cover', 'isbn', 'pages', 'published', 'title']);
+  assert.deepEqual(Object.keys((await b('known?q=neige')).books[0]).sort(), ['authors', 'cover', 'isbn', 'pages', 'published', 'series', 'title', 'volume']);
   assert.equal(asked, 0);
   // The full search has them first too.
   const all = (await b('search?q=nesbo')).books.map((x) => x.isbn);
   assert.deepEqual([all.length, all[2]], [3, outside[0].isbn]);
+});
+
+test('shared series', async () => {
+  const isbn = '9782070643028';
+  const { browser, sql } = app({ search: async () => [{ isbn, title: 'Le Bonhomme de neige', authors: 'Jo Nesbø', pages: 1, published: '', cover: '' }] });
+  const a = browser(), b = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await b('signup', { name: 'other', secret: secret('b'), invite: 'let-me-in' });
+  const seen = async () => { const x = (await b(`lookup?isbn=${isbn}`)).found[isbn]; return [x.series, x.volume]; };
+  const book = newBook({ title: 'Le Bonhomme de neige', authors: 'Jo Nesbø', isbn }, '2026-01-01');
+  let rev = 0;
+  const save = (f) => a('books', { books: [Object.assign(book, f, { rev: rev++ })] });
+  await save({});
+  assert.deepEqual(await seen(), ['', null]);
+  // The page saves the name first, then the volume.
+  await save({ series: 'Hary Hole' });
+  await save({ volume: 0 });
+  assert.deepEqual(await seen(), ['Hary Hole', 0]);
+  // A correction replaces both.
+  await save({ series: 'Harry Hole', volume: null });
+  assert.deepEqual(await seen(), ['Harry Hole', null]);
+  await save({ volume: 7 });
+  // A file with an old value changes nothing, and neither does leaving the series or removing the book.
+  await b('books', { books: [newBook({ title: 'x', isbn, series: 'Vieux', volume: 1 }, '2026-01-01')] });
+  await save({ series: '', volume: null });
+  await a(`books/${book.id}`, null, 'DELETE');
+  assert.deepEqual(await seen(), ['Harry Hole', 7]);
+  // Found by the name of the series, with its volume.
+  for (const q of ['known?q=harry%20hole', 'search?q=harry%20hole', 'search?q=bonhomme']) {
+    const { books } = await b(q);
+    assert.deepEqual(books.map((x) => [x.isbn, x.series, x.volume]), [[isbn, 'Harry Hole', 7]]);
+  }
+
+  // The migration gives an older table the series that people already entered, and ends with the same columns.
+  const columns = () => sql.prepare('SELECT name FROM pragma_table_info(?)').all('catalogue').map((c) => c.name);
+  const now = columns();
+  sql.exec('ALTER TABLE catalogue DROP COLUMN series; ALTER TABLE catalogue DROP COLUMN volume');
+  sql.exec(readFileSync(new URL('../migrations/2026-12-31-series.sql', import.meta.url), 'utf8'));
+  assert.deepEqual(columns(), now);
+  assert.deepEqual(await seen(), ['Vieux', 1]);
 });
 
 test('search in one language', async () => {

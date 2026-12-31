@@ -1,5 +1,5 @@
 // The shared table with what is known about each ISBN, and the nightly job that completes the books.
-import { FACTS, cleanBook, fillMissing, fold, isPlaceholder } from '../public/books.js';
+import { FACTS, SHARED, cleanBook, fillMissing, fold, isPlaceholder } from '../public/books.js';
 
 const BATCH = 10; // ISBNs looked up in one run, because a free Worker gets 10 ms of computing time
 export const MOST_KNOWN = 60; // books from the table in one search
@@ -14,43 +14,47 @@ export async function known(db, isbns) {
 // done in steps, because one very deep expression could go over a limit of D1.
 const LETTERS = [...'àáâãäåçèéêëìíîïñòóôõöøùúûüýÿčřšžńśłÀÁÂÄÅÇÈÉÊËÎÏÑÓÔÖØÚÜČŘŠŽŚŁœæŒÆ'];
 const STEP = 10;
-let folded = "SELECT *, title || ' ' || authors AS words FROM catalogue WHERE title <> ''";
+let folded = "SELECT *, title || ' ' || authors || ' ' || series AS words FROM catalogue WHERE title <> ''";
 for (let i = 0; i < LETTERS.length; i += STEP) {
   const words = LETTERS.slice(i, i + STEP).reduce((sql, l) => `replace(${sql}, '${l}', '${fold(l)}')`, 'words');
-  folded = `SELECT isbn, title, authors, pages, published, cover, ${words} AS words FROM (${folded})`;
+  folded = `SELECT isbn, ${SHARED.join(', ')}, ${words} AS words FROM (${folded})`;
 }
 
-// Books in the table with all these words in their title or author.
+// Books in the table with all these words in their title, author or series.
 export async function findKnown(db, text) {
   const wanted = fold(text).split(' ').filter(Boolean).slice(0, 8);
   if (!wanted.length) return [];
   const { results } = await db.prepare(
-    `SELECT isbn, title, authors, pages, published, cover FROM (${folded}) c
+    `SELECT isbn, ${SHARED.join(', ')} FROM (${folded}) c
      WHERE NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE instr(lower(c.words), w.value) = 0) LIMIT ${MOST_KNOWN}`,
   ).bind(JSON.stringify(wanted)).all();
   return results;
 }
 
-// Adds facts: [{ isbn, title, authors, pages, published, cover, manual }]. They fill gaps, and only the
-// fields in `manual` (typed by a person) replace what is there.
+// Adds facts: [{ isbn, title, authors, pages, published, cover, series, volume, manual }]. They fill gaps, and only the
+// fields in `manual` (typed by a person) replace what is there. A volume belongs to its series, so both change together.
 export async function learn(db, facts, checked = null) {
   if (!facts.length) return;
   const rows = await known(db, facts.map((f) => f.isbn));
   const changed = new Set();
   for (const f of facts) {
-    const row = (rows[f.isbn] ??= { isbn: f.isbn, title: '', authors: '', pages: null, published: '', cover: '', checked: null });
+    const row = (rows[f.isbn] ??= { isbn: f.isbn, title: '', authors: '', pages: null, published: '', cover: '', series: '', volume: null, checked: null });
     for (const k of FACTS) {
       if (!f[k] || (k === 'title' && isPlaceholder(f[k])) || f[k] === row[k] || (row[k] && !f.manual?.includes(k))) continue;
       row[k] = f[k];
       changed.add(row);
     }
+    if (f.series && (!row.series || f.manual?.includes('series'))) {
+      const volume = f.volume ?? (fold(f.series) === fold(row.series) ? row.volume : null);
+      if (f.series !== row.series || volume !== row.volume) Object.assign(row, { series: f.series, volume }), changed.add(row);
+    }
     if (checked) (row.checked = checked), changed.add(row);
   }
   if (!changed.size) return;
   await db.prepare(
-    `INSERT INTO catalogue (isbn, title, authors, pages, published, cover, checked)
-     SELECT ${['isbn', ...FACTS, 'checked'].map((k) => `json_extract(value, '$.${k}')`).join(', ')} FROM json_each(?) WHERE true
-     ON CONFLICT (isbn) DO UPDATE SET ${[...FACTS, 'checked'].map((k) => `${k} = excluded.${k}`).join(', ')}`,
+    `INSERT INTO catalogue (isbn, ${SHARED.join(', ')}, checked)
+     SELECT ${['isbn', ...SHARED, 'checked'].map((k) => `json_extract(value, '$.${k}')`).join(', ')} FROM json_each(?) WHERE true
+     ON CONFLICT (isbn) DO UPDATE SET ${[...SHARED, 'checked'].map((k) => `${k} = excluded.${k}`).join(', ')}`,
   ).bind(JSON.stringify([...changed])).run();
 }
 
@@ -59,7 +63,14 @@ export const share = (db, books, before) =>
   learn(db, books.filter((b) => b.isbn).flatMap((b) => {
     const old = before[b.id];
     const news = FACTS.filter((k) => b[k] && (old?.isbn !== b.isbn || old[k] !== b[k]));
-    return news.length ? [{ isbn: b.isbn, manual: b.manual, ...Object.fromEntries(news.map((k) => [k, b[k]])) }] : [];
+    const facts = Object.fromEntries(news.map((k) => [k, b[k]]));
+    let manual = b.manual;
+    if (b.series && (old?.isbn !== b.isbn || old.series !== b.series || old.volume !== b.volume)) {
+      Object.assign(facts, { series: b.series, volume: b.volume });
+      // The series of a book that was already here can only change by hand. One that comes with a new book, such as from a file, may be old.
+      if (old?.isbn === b.isbn) manual = [...manual, 'series'];
+    }
+    return Object.keys(facts).length ? [{ isbn: b.isbn, manual, ...facts }] : [];
   }));
 
 // SQL: is this field of a book empty, and not emptied by hand?
