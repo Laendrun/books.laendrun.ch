@@ -1,6 +1,7 @@
 // What changed in each version, for "Nouveautés" under Compte. The newest comes first, and its number is the
 // version of the site. Each change that people can notice adds one entry at the top.
 export const CHANGES = [
+  [28, '2026-12-31', 'Livres à rendre à la bibliothèque', 'Ouvre un livre emprunté et note quand il faut le rendre. « En cours » montre tous les livres à rendre, le plus urgent en premier. Touche « Rendu » quand c’est fait. Cette date reste privée.'],
   [27, '2026-12-31', 'Le jour et la nuit selon l’heure', 'De 7 h à 21 h, les chats sont réveillés. De 21 h à 7 h, c’est la nuit sur les étagères. Dans Compte, tu peux changer ces heures, ou suivre le thème de l’appareil.'],
   [26, '2026-12-31', 'Choix du thème', 'Dans Compte, choisis le thème clair ou sombre. Avec le navigateur Samsung, tu y trouves aussi comment garder les vraies couleurs du site.'],
   [25, '2026-12-31', 'Calendrier de lecture et bilan de l’année', 'Dans Stats, le calendrier montre un carré par jour, plus foncé quand tu as lu plus de pages. « Bilan en PDF » prépare une page sur ton année, à partager ou à télécharger.'],

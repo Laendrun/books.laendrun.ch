@@ -6,7 +6,7 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, calendar, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats, yearReview } from '../public/books.js';
+import { arrange, borrowed, calendar, cleanBook, daysLeft, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats, yearReview } from '../public/books.js';
 import { CHANGES, VERSION } from '../public/changelog.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
 import { boards, toPdf } from '../public/review.js';
@@ -560,6 +560,28 @@ test('reading again', () => {
   assert.equal(replay(once, step), once);
   const over = withStatus(once, 'read', '2026-07-05');
   assert.equal(replay(over, step), over);
+});
+
+test('return dates of borrowed books', async () => {
+  const { browser, sql } = app();
+  const a = browser(), other = browser();
+  await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
+  await other('signup', { name: 'other', secret: secret('c'), invite: 'let-me-in' });
+  const b = newBook({ title: 'Dune', isbn: '9780140328721', due: '2027-01-14' }, '2026-12-31');
+  assert.equal((await a('books', { books: [b] })).status, 200);
+  assert.equal((await a('books')).books[0].due, '2027-01-14');
+  // The book is shared with the other account, its date isn't.
+  const { found } = await other('lookup?isbn=9780140328721');
+  assert.equal(found['9780140328721'].title, 'Dune');
+  assert.ok(!JSON.stringify([found, sql.prepare('SELECT * FROM catalogue').all()]).includes('2027-01-14'));
+
+  assert.throws(() => cleanBook({ ...b, due: '2027-02-30' }));
+  const { due, ...older } = b; // saved before the field existed
+  assert.equal(cleanBook(older).due, null);
+  // Finishing a book doesn't bring it back.
+  const read = withStatus(b, 'read', '2026-12-31'), soon = newBook({ title: 'Emma', due: '2027-01-02' }, '2026-12-31');
+  assert.deepEqual(borrowed([read, cleanBook(older), soon]).map((x) => x.title), ['Emma', 'Dune']);
+  assert.deepEqual(['2027-01-02', '2026-12-31', '2026-12-29'].map((d) => daysLeft(d, '2026-12-31')), [2, 0, -2]);
 });
 
 test('sharing to the app', () => {

@@ -112,13 +112,14 @@ export function cleanBook(b) {
     rating,
     notes: text(b.notes, 'notes', 10000),
     added: day(b.added, 'date d’ajout'),
+    due: day(b.due, 'date de retour'), // when to bring it back to the library, for a borrowed book
     reads,
   };
 }
 
 export const newBook = (fields, today) => ({
   id: crypto.randomUUID(), rev: 0, title: '', authors: '', isbn: '', pages: null, published: '', cover: '', manual: [], series: '', volume: null, colour: '', ink: '',
-  status: 'toread', rating: null, notes: '', added: today, reads: [], ...fields,
+  status: 'toread', rating: null, notes: '', added: today, due: null, reads: [], ...fields,
 });
 
 // The reading in progress, if there is one.
@@ -129,6 +130,11 @@ export function finished(b) {
   const open = openRead(b);
   return b.reads.filter((r) => r !== open);
 }
+// The borrowed books, the first to bring back first. Being read doesn't bring a book back, so all categories count.
+export const borrowed = (books) => books.filter((b) => b.due).sort((a, b) => a.due.localeCompare(b.due) || a.title.localeCompare(b.title, 'fr'));
+// Days left before a borrowed book has to be back: 0 on the last day, and less when it is late.
+export const daysLeft = (due, today) => Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
+
 // How often a book was read to the end. A read book without any reading was still read once.
 export const timesRead = (b) => finished(b).length || (b.status === 'read' ? 1 : 0);
 // Whether a book that was read before is being read again, or waits to be.
