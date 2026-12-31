@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, withStatus, yearFeats } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isAgain, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, timesRead, whichRead, withStatus, withoutAgain, yearFeats } from './books.js';
 import { CHANGES, VERSION } from './changelog.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
@@ -242,6 +242,19 @@ const edit = (id, change, said) => inTurn(async () => {
   return save(next, typeof said === 'function' ? said(next) : said);
 });
 
+// Changes several books at once, with one message and one Undo.
+const editAll = (ids, change, said) => inTurn(async () => {
+  if (queue.length) await sync();
+  const before = ids.map((id) => books.get(id)).filter(Boolean);
+  try {
+    await saveAll(before.map((b) => ({ ...cleanBook(change(b)), rev: b.rev })));
+    const old = new Map(before.map((b) => [b.id, b]));
+    toast(said, said === 'Annulé' ? null : () => editAll(ids, (now) => old.get(now.id), 'Annulé'));
+  } finally {
+    redraw();
+  }
+});
+
 // Saves progress, also offline. Each step has a `p` or a `status`.
 const track = (id, steps, said) => inTurn(() => {
   const old = books.get(id), day = today();
@@ -392,6 +405,9 @@ function swap(el) {
 }
 
 const dates = (r) => (r?.end ? (r.start ? `Du ${nice(r.start)} au ${nice(r.end)}` : `Terminé le ${nice(r.end)}`) : r?.start ? `Commencé le ${nice(r.start)}` : '');
+const already = (b) => `Déjà lu ${timesRead(b) > 1 ? `${timesRead(b)} fois` : 'une fois'}`;
+// Moving a book this way can also be done offline.
+const canMove = (from, to) => isForward(from, to) || (from === 'read' && to === 'reading');
 const place = (b) => {
   const { p, of, percent } = progress(b);
   return b.pages && of === b.pages ? `Page ${p} sur ${of}, ${percent} %` : `${percent} %`;
@@ -411,13 +427,13 @@ const VIEWS = {
   reading() {
     const list = inProgress();
     if (!list.length) return empty('Aucune lecture en cours', 'Commence un livre de ta liste À lire, ou cherche un livre ci-dessus.');
-    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}
+    return `<ul class="cards">${list.map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}${isAgain(b) ? `<p class="soft">Relecture (${timesRead(b) + 1}e lecture)</p>` : ''}
       <div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'c')}</div></li>`).join('')}</ul>`;
   },
   toread() {
     const list = by('toread').sort((a, b) => (b.added ?? '').localeCompare(a.added ?? '') || a.title.localeCompare(b.title, 'fr'));
     if (!list.length) return empty('Aucun livre à lire pour l’instant', 'Tape ci-dessus le titre d’un livre, ou l’ISBN qui se trouve au dos, pour l’ajouter.');
-    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><button class="go" data-status="reading" data-id="${esc(b.id)}">Commencer</button></li>`).join('')}</ul>`;
+    const pile = (items) => `<ul class="pile">${items.map((b) => `<li>${cover(b)}${b.series && b.volume != null ? `<p class="tome">Tome ${decimal(b.volume)}</p>` : ''}<h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p>${isAgain(b) ? `<p class="soft">${already(b)}</p>` : ''}<button class="go" data-status="reading" data-id="${esc(b.id)}">${isAgain(b) ? 'Relire' : 'Commencer'}</button></li>`).join('')}</ul>`;
     const group = (key, title, count, items) => `<details class="group" data-group="${esc(key)}"${closed.has(key) ? '' : ' open'}><summary><h2>${title}</h2><span class="soft">${count}</span></summary>${pile(items)}</details>`;
     const names = seriesNames(list), alone = list.filter((b) => !b.series);
     if (!names.length) return pile(list);
@@ -428,7 +444,7 @@ const VIEWS = {
   },
   stats() {
     const now = new Date().getFullYear(), all = [...books.values()], { years } = readingStats(all, null, now);
-    if (!by('read').length && !years.length) return empty('Pas encore de statistiques', 'Elles apparaîtront ici dès que tu auras terminé un livre.');
+    if (![...books.values()].some(timesRead)) return empty('Pas encore de statistiques', 'Elles apparaîtront ici dès que tu auras terminé un livre.');
     const year = statYear === 0 || years.includes(statYear) ? statYear : years[0] ?? 0;
     const s = readingStats(all, year || null, now);
     const run = readingStreak(all, today());
@@ -443,7 +459,7 @@ const VIEWS = {
     return `<div class="stats"><h2>Statistiques</h2>
       <div class="tiles">${tile('Jours de lecture d’affilée', many(run.current, 'jour'), run.today ? 'Tu as lu aujourd’hui' : run.current ? 'Enregistre ta page aujourd’hui pour continuer' : 'Enregistre ta page pour commencer')}${tile('Record', many(run.longest, 'jour'), run.current && run.current === run.longest ? 'C’est maintenant&nbsp;!' : '')}</div>
       <div class="period"><label class="lang">Période <select id="stat-year">${years.map((y) => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('')}<option value="0"${year ? '' : ' selected'}>Toutes les années</option></select></label></div>
-      <div class="tiles">${tile('Livres lus', count(s.books))}${tile('Pages lues', count(s.pages))}${tile('Temps moyen pour finir un livre', s.days ? many(s.days < 10 ? Math.round(s.days * 10) / 10 : Math.round(s.days), 'jour') : '–', s.timed ? `Sur ${many(s.timed, 'lecture')} avec une date de début` : 'Aucune lecture avec une date de début')}</div>
+      <div class="tiles">${tile('Livres lus', count(s.books), s.again ? `Dont ${many(s.again, 'relecture')}` : '')}${tile('Pages lues', count(s.pages))}${tile('Temps moyen pour finir un livre', s.days ? many(s.days < 10 ? Math.round(s.days * 10) / 10 : Math.round(s.days), 'jour') : '–', s.timed ? `Sur ${many(s.timed, 'lecture')} avec une date de début` : 'Aucune lecture avec une date de début')}</div>
       <div class="graphs">${chart(`Livres lus ${per}`, s.bars, 'books', 'livre', long)}${chart(`Pages lues ${per}`, s.bars, 'pages', 'page', long)}
       ${shown.length ? `<section class="graph"><h3>Auteurs les plus lus</h3><ol class="authors">${shown.map((a) => `<li><span>${esc(a.name)}</span><i style="--n:${a.books / top}"></i><b>${a.books}<span class="hide"> ${a.books < 2 ? 'livre' : 'livres'}</span></b></li>`).join('')}</ol>${rest ? `<p class="soft">Et ${many(rest, 'autre auteur', 'autres auteurs')}</p>` : ''}</section>` : ''}</div>
       <details id="stat-table"${statTable ? ' open' : ''}><summary>Voir les chiffres</summary><table><thead><tr><th scope="col">${year ? 'Mois' : 'Année'}</th><th scope="col">Livres</th><th scope="col">Pages</th></tr></thead><tbody>${s.bars.map((b) => `<tr><th scope="row">${long(b.at)}</th><td>${count(b.books)}</td><td>${count(b.pages)}</td></tr>`).join('')}</tbody></table></details>
@@ -473,7 +489,7 @@ function redraw() {
   if (!me) return;
   $('#top').hidden = false;
   document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === view() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-  for (const s of Object.keys(STATUSES)) $(`#n-${s}`).textContent = by(s).length;
+  for (const s of Object.keys(STATUSES)) $(`#n-${s}`).textContent = s === 'read' ? [...books.values()].filter(timesRead).length : by(s).length; // a book being read again still counts as read
   const n = new Set(queue.map((s) => s.id)).size, kept = n && `La progression de ${many(n, 'livre')} est gardée sur cet appareil et sera envoyée`;
   $('#net').hidden = !offline && !n;
   $('#net').textContent = offline ? `Hors ligne. ${n ? `${kept} au retour de la connexion.` : 'Tu peux noter ta progression : elle sera envoyée au retour de la connexion.'}` : n ? `${kept} dès que possible.` : '';
@@ -533,7 +549,7 @@ function results() {
   const isbn = parseIsbn(q);
   const words = fold(q).split(' ');
   const mine = [...books.values()].filter((b) => (isbn ? b.isbn === isbn : words[0] && words.every((w) => fold(`${b.title} ${b.authors} ${b.isbn} ${b.series ?? ''}`).includes(w))));
-  const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}</p></div></li>`).join('');
+  const own = mine.slice(0, 60).map((b) => `<li class="card">${cover(b)}<div class="in"><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3><p class="soft">${esc(b.authors)}</p><p>${STATUSES[b.status]}${isAgain(b) ? `, ${already(b).toLowerCase()}` : ''}</p></div></li>`).join('');
   let html = '';
   if (own) html = `<h2>${isbn ? 'Tu as déjà ce livre' : 'Dans tes livres'}</h2><ul class="cards">${own}</ul>`;
   else if (isbn && found?.isbn === isbn) {
@@ -700,7 +716,8 @@ function details(b) {
   const facts = [['Série', tome(b)], ['Pages', b.pages], ['Parution', b.published], ['ISBN', b.isbn], ['Ajouté le', b.added && nice(b.added)]].filter((f) => f[1]);
   $('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button>
   <div class="hero">${cover(b)}<div class="in"><h2>${esc(b.title)}</h2><p class="soft">${esc(b.authors)}</p><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
-    <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}"${offline && b.status !== k && !isForward(b.status, k) ? ' disabled' : ''}>${v}</button>`).join('')}</div></div>${offline ? '<p class="soft">Hors ligne, tu peux noter ta progression, commencer ou terminer ce livre. Le reste attend le retour de la connexion.</p>' : ''}
+    <div class="seg" role="group" aria-label="Catégorie">${Object.entries(STATUSES).map(([k, v]) => `<button data-status="${k}" data-id="${esc(b.id)}" aria-pressed="${b.status === k}"${offline && b.status !== k && !canMove(b.status, k) ? ' disabled' : ''}>${v}</button>`).join('')}</div></div>
+  ${b.status === 'read' ? `<div class="acts"><button class="main" data-status="reading" data-id="${esc(b.id)}">Relire ce livre</button></div>` : ''}${isAgain(b) ? `<div class="acts again"><span>${b.status === 'reading' ? `Relecture (${timesRead(b) + 1}e lecture)` : already(b)}</span><button data-unagain${offline ? ' disabled' : ''}>Ne plus relire</button></div>` : ''}${offline ? '<p class="soft">Hors ligne, tu peux noter ta progression, commencer ou terminer ce livre. Le reste attend le retour de la connexion.</p>' : ''}
   ${open ? `<section><h3>Progression</h3><div class="bar"><i style="width:${progress(b).percent}%"></i></div><p>${place(b)}</p>${stepper(b, 'd')}
     ${open.log.length ? `<ul class="log${later}>${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
   ${b.reads.length || b.status === 'read' ? `<section class="${later}><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
@@ -723,7 +740,8 @@ const longHex = (c) => (c.length === 4 ? `#${[...c.slice(1)].map((x) => x + x).j
 function siblings(b) {
   const list = b.series ? inSeries([...books.values()], b.series) : [];
   if (list.length < 2) return '';
-  return `<ul class="log">${list.map((x) => `<li><span>${x.volume == null ? '' : `${decimal(x.volume)}. `}${x.id === b.id ? `<b>${esc(x.title)}</b>` : `<button class="link" data-open="${esc(x.id)}">${esc(x.title)}</button>`}</span><span>${STATUSES[x.status]}</span></li>`).join('')}</ul>`;
+  const isRead = (x) => x.status === 'read', waits = (x) => x.status === 'toread' && isAgain(x), ids = (which) => list.filter(which).map((x) => x.id).join(' ');
+  return `<ul class="log">${list.map((x) => `<li><span>${x.volume == null ? '' : `${decimal(x.volume)}. `}${x.id === b.id ? `<b>${esc(x.title)}</b>` : `<button class="link" data-open="${esc(x.id)}">${esc(x.title)}</button>`}</span><span>${STATUSES[x.status]}</span></li>`).join('')}</ul>${ids(waits).length ? `<div class="acts"><button data-series="stop" data-ids="${ids(waits)}">Ne plus relire la série</button></div>` : !list.some(isAgain) && ids(isRead).length ? `<div class="acts"><button data-series="again" data-ids="${ids(isRead)}">Relire la série</button></div>` : ''}`;
 }
 
 const fields = (b) => `<form class="fields" data-fields novalidate>
@@ -999,7 +1017,8 @@ document.addEventListener('click', async (e) => {
   else if (s.mode) gate(s.mode);
   else if (s.status) {
     const { status } = books.get(s.id), said = (b) => (s.status === 'read' ? `Terminé ! « ${b.title} » est sur ton étagère.` : `Déplacé dans « ${STATUSES[s.status]} »`);
-    if (isForward(status, s.status)) await track(s.id, [{ status: s.status }], said);
+    if (status === 'read' && s.status === 'reading') await track(s.id, [{ status: 'reading', again: true, reads: books.get(s.id).reads.length }], () => 'Relecture commencée. Tes lectures précédentes sont gardées.');
+    else if (isForward(status, s.status)) await track(s.id, [{ status: s.status }], said);
     else if (status !== s.status) await edit(s.id, (b) => withStatus(b, s.status, today()), said);
   } else if ('titles' in s) await searchTitles();
   else if (s.pick) await add(newBook([...sharedBooks($('#q').value.trim()), ...(titles?.books ?? [])].find((b) => b.isbn === s.pick), today()), s.add);
@@ -1009,7 +1028,11 @@ document.addEventListener('click', async (e) => {
   else if (s.unlog) await edit(id, (b) => void (openRead(b).log = openRead(b).log.filter((x) => x.d !== s.unlog)), 'Étape supprimée');
   else if (s.unread) await edit(id, (b) => void b.reads.splice(+s.unread, 1), 'Dates supprimées');
   else if (s.paint) await edit(id, (b) => void (b[s.paint] = s.value), 'Couleur enregistrée');
-  else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
+  else if ('unagain' in s) await edit(id, withoutAgain, 'Relecture annulée. Tes lectures précédentes sont gardées.');
+  else if (s.series) {
+    const ids = s.ids.split(' '), again = s.series === 'again';
+    await editAll(ids, (b) => (again ? withStatus(b, 'toread', today()) : withoutAgain(b)), again ? `${many(ids.length, 'livre remis', 'livres remis')} dans « À lire », pour la relecture` : 'La série n’est plus à relire');
+  } else if ('again' in s) await edit(id, (b) => void b.reads.push({ start: null, end: today(), log: [] }), 'Ajouté à la date d’aujourd’hui. Change-la si besoin.');
   else if ('install' in s) {
     const e = installer;
     installer = null; // the browser accepts each event only once
@@ -1141,7 +1164,7 @@ function peek(el) {
   box.hidden = !b;
   if (!b) return;
   const read = b.reads.find((r) => r.end && r.end === el.dataset.end);
-  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
+  box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}${read && whichRead(b, read) > 1 ? ` (${whichRead(b, read)}e lecture)` : ''}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
   const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   box.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2))}px`;
   box.style.top = `${r.top - h - 18 > 8 ? r.top - h - 18 : r.bottom + 12}px`;

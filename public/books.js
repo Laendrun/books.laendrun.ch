@@ -124,6 +124,22 @@ export const newBook = (fields, today) => ({
 // The reading in progress, if there is one.
 export const openRead = (b) => (b.status === 'reading' ? b.reads.findLast((r) => !r.end) ?? null : null);
 
+// The readings that are over. One without a finish date is from a book that was read at an unknown time.
+export function finished(b) {
+  const open = openRead(b);
+  return b.reads.filter((r) => r !== open);
+}
+// How often a book was read to the end. A read book without any reading was still read once.
+export const timesRead = (b) => finished(b).length || (b.status === 'read' ? 1 : 0);
+// Whether a book that was read before is being read again, or waits to be.
+export const isAgain = (b) => b.status !== 'read' && timesRead(b) > 0;
+// 1 for the first reading of a book, 2 for the second, and so on. The one in progress comes last.
+export function whichRead(b, read) {
+  const list = finished(b).sort((x, y) => (x.end ?? '').localeCompare(y.end ?? ''));
+  return list.includes(read) ? list.indexOf(read) + 1 : list.length + 1;
+}
+const readUndated = (b) => finished(b).some((r) => !r.end) || (b.status === 'read' && !b.reads.length);
+
 export function progress(b) {
   const e = openRead(b)?.log.at(-1);
   return e ? { p: e.p, of: e.of, percent: Math.floor((e.p / e.of) * 100) } : { p: 0, of: b.pages ?? 100, percent: 0 };
@@ -134,6 +150,8 @@ export function withStatus(book, status, today) {
   const b = structuredClone(book);
   if (b.status === status) return b;
   const open = openRead(b);
+  // Without this, a book read at an unknown time would look like one that was never read.
+  if (b.status === 'read' && !b.reads.length) b.reads.push({ start: null, end: null, log: [] });
   if (status === 'read') {
     if (open) Object.assign(open, { end: open.start > today ? open.start : today });
     else b.reads.push({ start: null, end: today, log: [] });
@@ -143,6 +161,13 @@ export function withStatus(book, status, today) {
   }
   b.status = status;
   return b;
+}
+
+// Gives up reading a book again: it goes back to the read ones, and only the readings that are over stay.
+export function withoutAgain(book) {
+  const b = structuredClone(book);
+  if (!isAgain(b)) return b;
+  return { ...b, reads: finished(b), status: 'read' };
 }
 
 // Records the page (or the percentage, if the book has no page count). One entry a day is kept.
@@ -156,7 +181,8 @@ export function withProgress(book, p, today, of = book.pages ?? 100) {
 
 // Progress is written down as small steps, so that one made offline can be repeated later on whatever the server has by then:
 // { id, day, p, of, had } for a page, where `had` is the page the server had for that day, and
-// { id, day, status } for a book that was started or finished. `n` identifies the step.
+// { id, day, status } for a book that was started or finished, with { again: true, reads } if it was read before, where
+// `reads` is how many readings it had. `n` identifies the step.
 const ORDER = Object.keys(STATUSES);
 export const isForward = (from, to) => ORDER.indexOf(to) > ORDER.indexOf(from);
 
@@ -164,6 +190,8 @@ export const isForward = (from, to) => ORDER.indexOf(to) > ORDER.indexOf(from);
 // Doing a step twice changes nothing more, because the answer to the first time can get lost.
 export function replay(book, step) {
   const { day, p, of } = step;
+  // Started again: done already if there is one more reading, from that day. It can be over by now.
+  if (step.again) return book.status === 'reading' || (book.reads.length > step.reads && book.reads.some((r) => r.start === day)) ? book : withStatus(book, 'reading', day);
   if (step.status) return isForward(book.status, step.status) ? withStatus(book, step.status, day) : book;
   // A book finished on another device in the meantime still gets the page, so that the day counts for the streak.
   const at = book.status === 'reading' ? book.reads.indexOf(openRead(book)) : book.reads.findLastIndex((r) => r.end >= day && !(r.start > day));
@@ -201,7 +229,7 @@ export function shelves(books, thisYear) {
       if (!years.has(y)) years.set(y, []);
       years.get(y).push({ book, read });
     }
-    if (!done.length && book.status === 'read') undated.push({ book, read: null });
+    if (readUndated(book)) undated.push({ book, read: null });
   }
   const list = [...years].sort((a, b) => b[0] - a[0]).map(([year, items]) => ({
     year, items: together(items.sort((a, b) => a.read.end.localeCompare(b.read.end) || a.book.title.localeCompare(b.book.title, 'fr'))),
@@ -301,7 +329,7 @@ export function readingStats(books, year, thisYear) {
   }
   // The first and the last day both count, so a book read in one day took 1 day.
   const times = items.filter((x) => x.read.start).map((x) => (Date.parse(x.read.end) - Date.parse(x.read.start)) / 86400000 + 1);
-  const undated = books.filter((b) => b.status === 'read' && !b.reads.some((r) => r.end));
+  const undated = books.filter(readUndated);
   // Here a book counts once, however often it was read.
   const authors = new Map();
   for (const b of new Set([...items.map((x) => x.book), ...(year ? [] : undated)])) {
@@ -309,7 +337,7 @@ export function readingStats(books, year, thisYear) {
     for (const [key, name] of names) authors.set(key, { name: authors.get(key)?.name ?? name, books: (authors.get(key)?.books ?? 0) + 1 });
   }
   return {
-    years, bars, books: items.length, pages: bars.reduce((n, b) => n + b.pages, 0),
+    years, bars, books: items.length, again: items.filter((x) => whichRead(x.book, x.read) > 1).length, pages: bars.reduce((n, b) => n + b.pages, 0),
     noPages: new Set(items.filter((x) => !x.book.pages).map((x) => x.book)).size, undated: undated.length,
     days: times.length ? times.reduce((a, b) => a + b, 0) / times.length : null, timed: times.length,
     authors: [...authors.values()].sort((a, b) => b.books - a.books || a.name.localeCompare(b.name, 'fr')),
