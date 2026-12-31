@@ -71,11 +71,15 @@ Every 10 minutes between 1:00 and 3:50 UTC, `src/catalog.js` takes 10 ISBNs of b
 
 It never changes a field that has a value, or one that its owner typed or emptied by hand (`manual` in the book's data).
 
-What is known about each ISBN is in the `catalogue` table, which all accounts share: title, author, pages, year and cover address. Catalogues only fill its gaps. What a person types replaces what is there. It doesn't hold who added it. Dates, ratings and notes are never shared.
+What is known about each ISBN is in the `catalogue` table, which all accounts share: title, author, pages, year, cover address, series and volume. Catalogues only fill its gaps, and never give a series. A shared series is filled in when someone adds the book, not in books they already have. What a person types replaces what is there. It doesn't hold who added it. Dates, ratings and notes are never shared.
 
 A database made before this table existed needs it once, before the new code is deployed:
 
     npx wrangler@4 d1 execute bookshelf --remote --file migrations/2026-12-29-catalogue.sql
+
+One made before series were shared needs this once, also before the new code is deployed:
+
+    npx wrangler@4 d1 execute bookshelf --remote --file migrations/2026-12-31-series.sql
 
 ## Accounts
 

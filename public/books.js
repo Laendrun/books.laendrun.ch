@@ -34,6 +34,8 @@ export function isDate(s) {
 
 // What a catalogue can say about a book. `manual` on a book lists the ones its owner typed or emptied.
 export const FACTS = ['title', 'authors', 'pages', 'published', 'cover'];
+// What all accounts share about an ISBN. No catalogue is asked for the series, so only people fill it in.
+export const SHARED = [...FACTS, 'series', 'volume'];
 
 // A book added with its ISBN alone gets this title until a catalogue knows better.
 export const placeholder = (isbn) => `ISBN ${isbn}`;

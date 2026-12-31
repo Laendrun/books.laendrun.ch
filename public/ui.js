@@ -580,7 +580,7 @@ function redrawQuietly() {
 // One list of books to add, from the shared library or from the catalogues.
 const offers = (list) => {
   const have = new Set([...books.values()].map((b) => b.isbn));
-  return `<ul class="cards">${list.map((b) => `<li class="card" data-isbn="${esc(b.isbn)}">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${esc(b.isbn)}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
+  return `<ul class="cards">${list.map((b) => `<li class="card" data-isbn="${esc(b.isbn)}">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}<p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><p class="soft">ISBN ${esc(b.isbn)}</p>${have.has(b.isbn) ? '<p><b>Déjà dans tes livres</b></p>' : `<div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}" data-pick="${esc(b.isbn)}">${v}</button>`).join('')}</div>`}</div></li>`).join('')}</ul>`;
 };
 const sharedBooks = (q) => (shared?.q === q && shared.books) || [];
 
@@ -622,7 +622,7 @@ function results() {
     if (found.state === 'wait') html = '<p>Recherche de cet ISBN…</p>';
     if (found.state === 'ok') {
       const b = found.book;
-      html = `<h2>Ajouter ce livre</h2><div class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p><p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}"${k === 'toread' ? ' class="main"' : ''}>${v}</button>`).join('')}</div></div></div>`;
+      html = `<h2>Ajouter ce livre</h2><div class="card">${cover(b)}<div class="in"><h3>${esc(b.title)}</h3><p class="soft">${esc(b.authors)}</p>${b.series ? `<p class="soft">${esc(tome(b))}</p>` : ''}<p>${[b.pages && many(b.pages, 'page'), esc(b.published)].filter(Boolean).join(', ')}</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}"${k === 'toread' ? ' class="main"' : ''}>${v}</button>`).join('')}</div></div></div>`;
     }
     if (found.state === 'none') html = `<h2>Aucun livre trouvé pour ${esc(isbn)}</h2><p>Ajoute-le avec son ISBN seul, et la Bibliothèque nationale de France sera consultée la nuit prochaine pour le compléter. Tu peux aussi l’ajouter à la main.</p><div class="acts">${Object.entries(STATUSES).map(([k, v]) => `<button data-add="${k}">${v}</button>`).join('')}</div>`;
     if (found.state === 'error') html = `<h2>La recherche n’a pas fonctionné</h2><p>${esc(found.message)}</p>`;
