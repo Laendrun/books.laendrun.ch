@@ -460,10 +460,6 @@ function toReturn() {
   return list.length ? `<section class="loans"><h2>À rendre à la bibliothèque</h2><ul>${list.map((b) => `<li><div><h3><button data-open="${esc(b.id)}">${esc(b.title)}</button></h3>${dueLine(b)}</div>${returnButton(b)}</li>`).join('')}</ul></section>` : '';
 }
 
-// A search in the catalogue of the communal library, which runs only when the person opens the link.
-const LIBRARY = 'https://abcdelatour.ch/NetBiblio/search/simple/submitstartpage?Request.SearchField=W&Request.SearchTerm=';
-const libraryLink = (b) => (b.isbn ? `<p class="lookup"><a href="${esc(LIBRARY + b.isbn)}" target="_blank" rel="noopener noreferrer">Chercher dans le catalogue de l’ABCDé</a></p>` : '');
-
 // ---------- Views ----------
 
 const VIEWS = {
@@ -792,7 +788,7 @@ function details(b) {
     ${open.log.length ? `<ul class="log${later}>${open.log.toReversed().map((e) => `<li><span>${nice(e.d)}</span><span>${e.of === b.pages ? `Page ${e.p}` : `${Math.floor((e.p / e.of) * 100)} %`}</span><button class="link" data-unlog="${e.d}">Supprimer</button></li>`).join('')}</ul>` : ''}</section>` : ''}
   ${b.reads.length || b.status === 'read' ? `<section class="${later}><h3>${b.reads.length > 1 ? 'Lectures' : 'Dates'}</h3>${b.reads.map((r, i) => `<div class="dates"><label>Début<input type="date" id="start-${i}" data-read="${i}" name="start" value="${esc(r.start)}"></label>${r === open ? '<span></span>' : `<label>Fin<input type="date" id="end-${i}" data-read="${i}" name="end" value="${esc(r.end)}"></label>`}${r === open ? '' : `<button class="link" data-unread="${i}">Supprimer</button>`}</div>`).join('')}
     ${b.status === 'read' ? `<button data-again>${b.reads.length ? 'Ajouter une autre lecture' : 'Ajouter la date de fin'}</button>` : ''}</section>` : ''}
-  <section class="${later}><h3>Emprunt à la bibliothèque</h3>${libraryLink(b)}<div class="dates"><label>À rendre le<input type="date" id="due" name="due" value="${esc(b.due)}"></label></div><div class="acts loan" id="loan">${loan(b)}</div></section>
+  <section class="${later}><h3>Emprunt à la bibliothèque</h3><div class="dates"><label>À rendre le<input type="date" id="due" name="due" value="${esc(b.due)}"></label></div><div class="acts loan" id="loan">${loan(b)}</div></section>
   <section class="stack${later}><h3>Ton avis</h3><label>Note<select id="rating"><option value="">Sans note</option>${Array.from({ length: 20 }, (_, i) => 5 - i / 4).map((n) => `<option${n === b.rating ? ' selected' : ''} value="${n}">${decimal(n)} sur 5</option>`).join('')}</select></label>
     <label>Commentaires<textarea id="notes" rows="4">${esc(b.notes)}</textarea></label></section>
   <section class="stack${later}><h3>Série</h3><div class="two tomes"><label>Nom de la série<input id="series" list="all-series" value="${esc(b.series)}" maxlength="200" autocomplete="off"></label><label>Tome<input id="volume" inputmode="decimal" value="${b.volume == null ? '' : decimal(b.volume)}" maxlength="7" autocomplete="off"></label></div>
