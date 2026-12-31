@@ -997,10 +997,18 @@ function leave() {
   gate();
 }
 
+// A click on the dark area around a book's window closes it. It has to begin there too, so that selecting text can end
+// outside, and nothing typed in a form that isn't saved yet gets lost.
+const outside = (e) => {
+  const r = $('#book').getBoundingClientRect();
+  return e.target === $('#book') && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+};
+let pressedOutside = false;
+document.addEventListener('pointerdown', (e) => (pressedOutside = outside(e)));
 document.addEventListener('click', async (e) => {
-  if (e.target.matches('dialog') && e.target.id === 'livre') {
-    const r = e.target.getBoundingClientRect(); // a click on the dark area around the dialog closes it
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return e.target.close();
+  if (pressedOutside && outside(e)) {
+    if (![...document.querySelectorAll('#book form.fields input')].some((x) => x.value !== x.defaultValue)) $('#book').close();
+    return;
   }
   const el = e.target.closest('button');
   if (!el) return;
