@@ -1,4 +1,4 @@
-import { FACTS, LANGS, STATUSES, arrange, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isAgain, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, timesRead, whichRead, withStatus, withoutAgain, yearFeats } from './books.js';
+import { FACTS, LANGS, STATUSES, arrange, calendar, cleanBook, fillMissing, fold, fromStoryGraph, inSeries, isAgain, isForward, newBook, openRead, parseIsbn, placeholder, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, shelves, splitKnown, timesRead, whichRead, withStatus, withoutAgain, yearFeats, yearReview } from './books.js';
 import { CHANGES, VERSION } from './changelog.js';
 import { REWARDS, bookend, calls, catDrawing, decorate, earned, placeCats, plant, rewardIcon, seasonOf } from './decor.js';
 
@@ -443,8 +443,9 @@ const VIEWS = {
     }).join('') + (alone.length ? group('', 'Hors série', `${alone.length} à lire`, alone) : '');
   },
   stats() {
-    const now = new Date().getFullYear(), all = [...books.values()], { years } = readingStats(all, null, now);
+    const now = new Date().getFullYear(), all = [...books.values()], days = readingDays(all, today());
     if (![...books.values()].some(timesRead)) return empty('Pas encore de statistiques', 'Elles apparaîtront ici dès que tu auras terminé un livre.');
+    const years = [...new Set([...readingStats(all, null, now).years, ...[...days.keys()].map((d) => +d.slice(0, 4))])].sort((a, b) => b - a);
     const year = statYear === 0 || years.includes(statYear) ? statYear : years[0] ?? 0;
     const s = readingStats(all, year || null, now);
     const run = readingStreak(all, today());
@@ -452,21 +453,39 @@ const VIEWS = {
     const tile = (label, value, note) => `<div class="tile"><h3>${label}</h3><p class="figure">${value}</p>${note ? `<p class="soft">${note}</p>` : ''}</div>`;
     const shown = s.authors.slice(0, 10), rest = s.authors.length - shown.length, top = shown[0]?.books;
     const per = year ? 'par mois' : 'par année';
+    const read = (at) => [...days.keys()].filter((d) => d.startsWith(year ? `${year}-${String(at).padStart(2, '0')}-` : `${at}-`)).length;
     const left = [
       s.noPages && `${many(s.noPages, 'livre')} sans nombre de pages ${s.noPages < 2 ? 'manque' : 'manquent'} dans les pages lues.`,
       s.undated && `${many(s.undated, 'livre lu', 'livres lus')} sans date de fin ${s.undated < 2 ? 'manque' : 'manquent'} ici${year ? '' : ', sauf dans les auteurs'}.`,
     ].filter(Boolean);
     return `<div class="stats"><h2>Statistiques</h2>
       <div class="tiles">${tile('Jours de lecture d’affilée', many(run.current, 'jour'), run.today ? 'Tu as lu aujourd’hui' : run.current ? 'Enregistre ta page aujourd’hui pour continuer' : 'Enregistre ta page pour commencer')}${tile('Record', many(run.longest, 'jour'), run.current && run.current === run.longest ? 'C’est maintenant&nbsp;!' : '')}</div>
-      <div class="period"><label class="lang">Période <select id="stat-year">${years.map((y) => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('')}<option value="0"${year ? '' : ' selected'}>Toutes les années</option></select></label></div>
+      <div class="period"><label class="lang">Période <select id="stat-year">${years.map((y) => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('')}<option value="0"${year ? '' : ' selected'}>Toutes les années</option></select></label>${year && s.books ? `<button class="main" data-review="${year}">Bilan ${year} en PDF</button>` : ''}</div>
       <div class="tiles">${tile('Livres lus', count(s.books), s.again ? `Dont ${many(s.again, 'relecture')}` : '')}${tile('Pages lues', count(s.pages))}${tile('Temps moyen pour finir un livre', s.days ? many(s.days < 10 ? Math.round(s.days * 10) / 10 : Math.round(s.days), 'jour') : '–', s.timed ? `Sur ${many(s.timed, 'lecture')} avec une date de début` : 'Aucune lecture avec une date de début')}</div>
+      ${year ? squares(days, year) : ''}
       <div class="graphs">${chart(`Livres lus ${per}`, s.bars, 'books', 'livre', long)}${chart(`Pages lues ${per}`, s.bars, 'pages', 'page', long)}
       ${shown.length ? `<section class="graph"><h3>Auteurs les plus lus</h3><ol class="authors">${shown.map((a) => `<li><span>${esc(a.name)}</span><i style="--n:${a.books / top}"></i><b>${a.books}<span class="hide"> ${a.books < 2 ? 'livre' : 'livres'}</span></b></li>`).join('')}</ol>${rest ? `<p class="soft">Et ${many(rest, 'autre auteur', 'autres auteurs')}</p>` : ''}</section>` : ''}</div>
-      <details id="stat-table"${statTable ? ' open' : ''}><summary>Voir les chiffres</summary><table><thead><tr><th scope="col">${year ? 'Mois' : 'Année'}</th><th scope="col">Livres</th><th scope="col">Pages</th></tr></thead><tbody>${s.bars.map((b) => `<tr><th scope="row">${long(b.at)}</th><td>${count(b.books)}</td><td>${count(b.pages)}</td></tr>`).join('')}</tbody></table></details>
+      <details id="stat-table"${statTable ? ' open' : ''}><summary>Voir les chiffres</summary><table><thead><tr><th scope="col">${year ? 'Mois' : 'Année'}</th><th scope="col">Livres</th><th scope="col">Pages</th><th scope="col">Jours de lecture</th></tr></thead><tbody>${s.bars.map((b) => `<tr><th scope="row">${long(b.at)}</th><td>${count(b.books)}</td><td>${count(b.pages)}</td><td>${count(read(b.at))}</td></tr>`).join('')}</tbody></table></details>
       <p class="soft">Un livre compte, avec toutes ses pages, à la date où tu l’as terminé.${left.length ? ` ${left.join(' ')}` : ''}</p></div>`;
   },
 };
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+// The reading calendar: one square a day, darker with more pages. The two halves of the year stand side by side,
+// or one above the other on a phone.
+const WEEKDAYS = ['L', '', 'M', '', 'V', '', ''], SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const legendFor = (weeks) => [[0, 'Pas de lecture'], [1, 'Moins de 25 pages'], [2, '25 à 49'], [3, '50 à 99'], [4, '100 ou plus'], ...(weeks.flat().some((d) => d?.level === null) ? [[null, 'Pages inconnues']] : [])].map(([level, label]) => ({ level, label }));
+const readingDaysIn = (weeks) => many(weeks.flat().filter((d) => d && d.level !== 0).length, 'jour de lecture', 'jours de lecture');
+function squares(days, year) {
+  const weeks = calendar(days, year, today()), half = Math.ceil(weeks.length / 2);
+  const part = (list) => `<div class="weeks" style="--n:${list.length}"><div class="week" aria-hidden="true"><small></small>${WEEKDAYS.map((d) => `<small>${d}</small>`).join('')}</div>${list.map((week) => {
+    const first = week.find((d) => d?.day.endsWith('-01'));
+    return `<div class="week"><small>${first ? SHORT[+first.day.slice(5, 7) - 1] : ''}</small>${week.map((d) => (d ? `<i class="l${d.level ?? 'x'}${d.later ? ' later' : ''}"${d.later ? '' : ` data-day="${d.day}" data-n="${d.pages ?? ''}"`}></i>` : '<i></i>')).join('')}</div>`;
+  }).join('')}</div>`;
+  const legend = legendFor(weeks);
+  return `<section class="graph days"><h3>Calendrier de lecture</h3><div class="halves" role="img" aria-label="${readingDaysIn(weeks)} en ${year}. Les nombres par mois sont dans « Voir les chiffres ».">${part(weeks.slice(0, half))}${part(weeks.slice(half))}</div>
+    <p class="legend">${legend.map((l) => `<span><i class="l${l.level ?? 'x'}"></i>${l.label}</span>`).join('')}</p>
+    <p class="soft">${readingDaysIn(weeks)} en ${year}. Les pages comptent le jour où tu les enregistres.${legend.at(-1).level === null ? ' Un livre terminé sans progression enregistrée laisse un jour aux pages inconnues.' : ''}</p></section>`;
+}
 // One column for each month or year. Hovering, tapping or tabbing to a column shows its number.
 function chart(title, bars, key, unit, long) {
   const most = Math.max(...bars.map((b) => b[key]));
@@ -774,6 +793,55 @@ function showRewards(year) {
   d.scrollTop = 0;
 }
 
+// ---------- Year in review ----------
+
+const PICKS = {
+  first: ['Premier livre terminé', (v) => nice(v)],
+  last: ['Dernier livre terminé', (v) => nice(v)],
+  longest: ['Le plus long', (v) => many(v, 'page')],
+  shortest: ['Le plus court', (v) => many(v, 'page')],
+  fastest: ['Le plus vite lu', (v) => `En ${many(v, 'jour')}`],
+  best: ['Le mieux noté', (v, ties) => `${decimal(v)} sur 5${ties ? `, comme ${many(ties, 'autre')}` : ''}`],
+};
+let pdf = null; // the file in the dialog
+// The file is made before the buttons appear, because browsers only open their share menu right after a click.
+async function showReview(year) {
+  const d = $('#review'), all = [...books.values()], now = today(), s = readingStats(all, year, +now.slice(0, 4)), weeks = calendar(readingDays(all, now), year, now);
+  const read = weeks.flat().filter((x) => x && x.level !== 0).length, run = yearFeats(all, year, now).find((f) => f.year === year).streak;
+  const name = `Mon année de lecture ${year}`, sheet = (inside) => ($('.box', d).innerHTML = `<div class="sheet"><button class="close" data-close>Fermer</button><h2>Bilan ${year}</h2>${inside}</div>`);
+  pdf = null;
+  sheet('<p role="status">Préparation du PDF…</p>');
+  d.dataset.year = year;
+  d.showModal();
+  try {
+    const { drawReview, toPdf } = await import('./review.js');
+    const canvas = await drawReview({
+      heading: 'Mon année de lecture', year: String(year), note: now < `${year}-12-31` ? `jusqu’au ${nice(now)}` : '',
+      figures: [[count(s.books), s.books < 2 ? 'livre lu' : 'livres lus'], [s.pages ? count(s.pages) : '–', s.pages === 1 ? 'page lue' : 'pages lues'], [count(read), read < 2 ? 'jour de lecture' : 'jours de lecture'], [count(run), `${run < 2 ? 'jour' : 'jours'} d’affilée, au mieux`]].map(([value, label]) => ({ value, label })),
+      spines: shelves(all, year).find((x) => x.year === year).items.map(({ book }) => ({ ...look(book), title: book.title })),
+      picks: yearReview(all, year).map(({ is, book, value, ties }) => ({ label: PICKS[is][0], title: book.title, author: book.authors, detail: PICKS[is][1](value, ties) })),
+      days: { title: 'Calendrier de lecture', weeks, months: SHORT, weekdays: WEEKDAYS, legend: legendFor(weeks) },
+      cats: placeCats(1, year)[0].tops.concat(placeCats(1, year)[0].beside).map((coat, i) => catDrawing({ pet: 'top', pose: (year + i) % 3, coat, worn: '', hat: '' })),
+    });
+    const file = new File([await toPdf(canvas, name)], `lectures-${year}.pdf`, { type: 'application/pdf' });
+    if (!d.open || +d.dataset.year !== year) return;
+    pdf = file;
+    sheet(`<div class="acts">${navigator.canShare?.({ files: [file] }) ? '<button class="main" data-pdf="share">Partager</button><button data-pdf="save">Télécharger</button>' : '<button class="main" data-pdf="save">Télécharger</button>'}</div>
+      <p class="soft">Une page A4. Tes commentaires n’y sont pas.</p><img class="paper" src="${canvas.toDataURL('image/jpeg', 0.85)}" alt="Aperçu du PDF : ${many(s.books, 'livre')}, ${many(s.pages, 'page')} et le calendrier de lecture de ${year}">`);
+  } catch (err) {
+    console.error(err);
+    if (d.open) sheet('<p role="status">Le PDF n’a pas pu être créé. Recharge la page et réessaie.</p>');
+  }
+}
+function download(file, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  if (globalThis.demoFetch) toast('Le téléchargement ne fonctionne pas dans cette démo, seulement sur le vrai site.');
+}
+
 // ---------- Account ----------
 
 // Chrome says here that the site can be installed. The event is kept, so that the button in "Compte" can use it.
@@ -1012,6 +1080,9 @@ document.addEventListener('click', async (e) => {
   else if (s.open) show(s.open);
   else if (s.pet) pet(el);
   else if (s.rewards) showRewards(+s.rewards);
+  else if (s.review) await showReview(+s.review);
+  else if (s.pdf === 'save') download(pdf, pdf.name);
+  else if (s.pdf === 'share') await navigator.share({ files: [pdf] }).catch((err) => err.name !== 'AbortError' && toast('Le partage n’a pas marché. Télécharge le PDF à la place.'));
   else if ('news' in s) showNews();
   else if ('reload' in s) location.reload();
   else if (s.mode) gate(s.mode);
@@ -1053,12 +1124,7 @@ document.addEventListener('click', async (e) => {
     if ($('[data-fill]')) await fill($('[data-fill]'));
   } else if ('fill' in s) await fill(el);
   else if ('export' in s) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ format: 'bookshelf', version: 1, saved: today(), books: [...books.values()] }, null, 1)], { type: 'application/json' }));
-    a.download = `bookshelf-${today()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-    if (globalThis.demoFetch) toast('Le téléchargement ne fonctionne pas dans cette démo, seulement sur le vrai site.');
+    download(new Blob([JSON.stringify({ format: 'bookshelf', version: 1, saved: today(), books: [...books.values()] }, null, 1)], { type: 'application/json' }), `bookshelf-${today()}.json`);
   } else if (s.copy) {
     await navigator.clipboard.writeText(s.copy).then(() => (el.textContent = 'Copié'), () => (el.textContent = 'Sélectionne-le et copie-le'));
   } else if ('logout' in s) {
@@ -1152,24 +1218,48 @@ document.addEventListener('toggle', (e) => e.target.id === 'stat-table' && e.tar
 $('#q').addEventListener('input', search);
 $('#book').addEventListener('cancel', () => document.activeElement.blur()); // saves what was being typed
 $('#book').addEventListener('close', () => ((document.body.append($('#toast')), $('#book .box').replaceChildren())));
-for (const id of ['#settings', '#rewards', '#news']) $(id).addEventListener('close', () => document.body.append($('#toast')));
+for (const id of ['#settings', '#rewards', '#news', '#review']) $(id).addEventListener('close', () => document.body.append($('#toast')));
 const leaveSearch = () => (($('#q').value = ''), redraw(), scrollTo(0, 0));
 addEventListener('hashchange', leaveSearch);
 // The page that is already open sends no hashchange, but its link must close the search too.
 $('nav').addEventListener('click', (e) => e.target.closest('a')?.hash === (location.hash || '#read') && leaveSearch());
 
+// The day under the pointer or the finger, in the reading calendar.
+function peekDay(el) {
+  const { day, n } = el.dataset, none = el.matches('.l0');
+  $('#peek').innerHTML = `<div><b>${none ? 'Pas de lecture' : n ? many(+n, 'page') : 'Pages inconnues'}</b> <span class="soft">${nice(day)}</span></div>`;
+  $('#peek').classList.add('tiny');
+  $('#peek').hidden = false;
+  float(el);
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-day]');
+  if (el) peekDay(el);
+  else if (e.pointerType !== 'mouse' && !e.target.closest('.spine')) peek(null);
+});
+
 // Hovering over a book, or reaching it with the keyboard, shows a small card.
 function peek(el) {
   const b = el && books.get(el.dataset.open), box = $('#peek');
+  box.classList.remove('tiny');
   box.hidden = !b;
   if (!b) return;
   const read = b.reads.find((r) => r.end && r.end === el.dataset.end);
   box.innerHTML = `${cover(b)}<div><h3>${esc(b.title)}</h3><p>${esc(b.authors)}</p>${b.series ? `<p>${esc(tome(b))}</p>` : ''}<p class="soft">${dates(read)}${read && whichRead(b, read) > 1 ? ` (${whichRead(b, read)}e lecture)` : ''}</p>${b.rating ? `<p>${decimal(b.rating)} sur 5</p>` : ''}</div>`;
+  float(el);
+}
+function float(el) {
+  const box = $('#peek');
   const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   box.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2))}px`;
   box.style.top = `${r.top - h - 18 > 8 ? r.top - h - 18 : r.bottom + 12}px`;
 }
-document.addEventListener('pointerover', (e) => e.pointerType === 'mouse' && peek(e.target.closest?.('.spine')));
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const day = e.target.closest?.('[data-day]');
+  if (day) peekDay(day);
+  else peek(e.target.closest?.('.spine'));
+});
 document.addEventListener('focusin', (e) => e.target.matches('.spine:focus-visible') && peek(e.target));
 document.addEventListener('focusout', () => peek(null));
 addEventListener('scroll', () => peek(null), { passive: true });

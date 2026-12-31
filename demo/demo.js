@@ -47,7 +47,14 @@ for (const [back, list] of Object.entries(READ)) {
   list.forEach(([title, authors, pages, rating], i) => {
     const at = (x) => iso(new Date(first.getFullYear(), 0, 1 + Math.floor((days * x) / list.length)));
     const b = library.get(title) ?? newBook({ title, authors, pages, rating, status: 'read' }, at(i));
-    b.reads.unshift({ start: at(i), end: at(i + 0.9), log: [] });
+    // This year's books have saved pages, on about two days out of three.
+    const [start, end] = [at(i), at(i + 0.9)], log = [];
+    for (let k = 0, p = 0, d = Date.parse(start), n = (Date.parse(end) - d) / 86400000; !+back && k < n; k++) {
+      if ((k * 7 + i * 5 + Math.floor(k / 3)) % 3 === 0) continue;
+      p = Math.max(p + 1, Math.round((pages * (k + ((k * 5 + i) % 4) / 4)) / (n + 1)));
+      if (p < pages) log.push({ d: new Date(d + k * 86400000).toISOString().slice(0, 10), p, of: pages });
+    }
+    b.reads.unshift({ start, end, log });
     library.set(title, b);
   });
 }

@@ -6,9 +6,10 @@ import { handleApi } from '../src/api.js';
 import { complete, known } from '../src/catalog.js';
 import { lookup, lookupBnf, searchBooks } from '../src/lookup.js';
 import { wrap } from '../src/wrap.js';
-import { arrange, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats } from '../public/books.js';
+import { arrange, calendar, cleanBook, fromStoryGraph, inSeries, newBook, openRead, parseIsbn, progress, readingDays, readingStats, readingStreak, replay, replayAll, seriesNames, sharedSearch, isAgain, shelves, splitKnown, timesRead, whichRead, withProgress, withStatus, withoutAgain, yearFeats, yearReview } from '../public/books.js';
 import { CHANGES, VERSION } from '../public/changelog.js';
 import { decorate, earned, placeCats, seasonOf } from '../public/decor.js';
+import { boards, toPdf } from '../public/review.js';
 
 const secret = (c) => c.repeat(64);
 function app(extra) {
@@ -387,6 +388,51 @@ test('streak', () => {
   assert.deepEqual(readingStreak(books, '2026-03-30'), { current: 2, longest: 3, today: false }); // the day isn't over
   assert.deepEqual(readingStreak(books, '2026-03-31'), { current: 0, longest: 3, today: false });
   assert.deepEqual(readingStreak([], '2026-03-31'), { current: 0, longest: 0, today: false });
+});
+
+test('reading calendar', () => {
+  const mk = (pages, start, end, ...log) => newBook({ title: 'x', pages, reads: [{ start, end, log: log.map(([d, p, of = pages ?? 100]) => ({ d, p, of })) }] }, '2026-01-01');
+  const days = (...books) => Object.fromEntries(readingDays(books, '2026-03-31'));
+  // The rest counts on the last day, and going back to correct a page isn't reading.
+  assert.deepEqual(days(mk(200, '2026-03-01', '2026-03-09', ['2026-03-01', 0], ['2026-03-02', 60], ['2026-03-03', 40], ['2026-03-05', 80])), { '2026-03-02': 60, '2026-03-03': null, '2026-03-05': 20, '2026-03-09': 120 });
+  // Percentages from before the page count was known.
+  assert.deepEqual(days(mk(300, '2026-03-01', null, ['2026-03-01', 10, 100], ['2026-03-02', 90])), { '2026-03-01': 30, '2026-03-02': 60 });
+  assert.deepEqual(days(mk(null, '2026-03-01', null, ['2026-03-01', 10])), { '2026-03-01': null });
+  // Without progress only the day is known, unless the book took one day.
+  assert.deepEqual(days(mk(200, '2026-03-01', '2026-03-04'), mk(90, '2026-03-07', '2026-03-07'), mk(90, null, '2026-04-02')), { '2026-03-04': null, '2026-03-07': 90 });
+  // Two books on the same day add up, also when the pages of one are unknown.
+  assert.deepEqual(days(mk(200, null, '2026-03-04'), mk(100, '2026-03-04', null, ['2026-03-04', 30])), { '2026-03-04': 30 });
+
+  const weeks = calendar(new Map([['2026-01-01', 24], ['2026-01-02', 25], ['2026-01-03', 100], ['2026-01-04', null]]), 2026, '2026-06-30');
+  assert.deepEqual(weeks[0].map((d) => d && d.level), [null, null, null, 1, 2, 4, null]); // 1 January 2026 is a Thursday
+  assert.equal(weeks[0][0], null);
+  assert.equal(weeks[0][6].day, '2026-01-04');
+  assert.equal(weeks.flat().filter(Boolean).length, 365);
+  assert.deepEqual([weeks.flat().filter((d) => d?.later).length, weeks.flat().find((d) => d?.later).day], [184, '2026-07-01']);
+});
+
+test('year in review', async () => {
+  const mk = (title, pages, rating, ...reads) => newBook({ title, pages, rating, reads: reads.map(([start, end]) => ({ start, end, log: [] })) }, '2026-01-01');
+  const books = [mk('a', 100, 5, ['2026-01-01', '2026-01-03'], ['2026-05-01', '2026-05-02']), mk('b', 400, 4, ['2026-02-01', '2026-02-02']), mk('c', null, 5, [null, '2026-08-01']), mk('d', 900, 5, ['2025-12-01', '2025-12-01'])];
+  assert.deepEqual(yearReview(books, 2026).map((x) => [x.is, x.book.title, x.value, x.ties]), [
+    ['first', 'a', '2026-01-03', undefined], ['last', 'c', '2026-08-01', undefined], ['longest', 'b', 400, undefined],
+    ['shortest', 'a', 100, undefined], ['fastest', 'b', 2, undefined], ['best', 'a', 5, 1],
+  ]);
+  assert.deepEqual(yearReview([mk('c', null, null, [null, '2026-08-01'])], 2026).map((x) => x.is), ['first']);
+  assert.deepEqual(yearReview(books, 2024), []);
+
+  // Every book is on a board and none sticks out.
+  for (const n of [1, 5, 30, 200]) {
+    const { scale, rows } = boards(Array(n).fill(40), 500, 206);
+    assert.deepEqual(rows.flat(), [...Array(n).keys()]);
+    assert.ok(scale > 0 && rows.every((r) => r.length * 40 * scale <= 500));
+  }
+  // Each number in the table at the end of a PDF is where that object begins.
+  const file = Buffer.from(await (await toPdf({ width: 1, height: 1, toBlob: (done) => done(new Blob([new Uint8Array([255, 216, 200])])) }, 'Année')).arrayBuffer()).toString('latin1');
+  const starts = [...file.matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => +m[1]);
+  assert.equal(starts.length, 6);
+  starts.forEach((at, i) => assert.ok(file.startsWith(`${i + 1} 0 obj`, at)));
+  assert.ok(file.startsWith('xref', +file.match(/startxref\n(\d+)/)[1]));
 });
 
 test('decorations', () => {
