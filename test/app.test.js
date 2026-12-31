@@ -582,3 +582,21 @@ test('versions', async () => {
   await a('signup', { name: 'simon', secret: secret('a'), invite: 'let-me-in' });
   assert.equal((await a('me')).version, VERSION);
 });
+
+test('night by the clock', async () => {
+  const { readFileSync } = await import('node:fs'), { runInNewContext } = await import('node:vm');
+  const run = (theme, time, day = null) => {
+    const document = { documentElement: { dataset: {} } }, [h, m] = time.split(':').map(Number);
+    runInNewContext(readFileSync(new URL('../public/theme.js', import.meta.url), 'utf8'), {
+      document, localStorage: { getItem: (key) => ({ theme, day })[key] }, Date: class { getHours() { return h; } getMinutes() { return m; } },
+    });
+    return document.documentElement.dataset.theme;
+  };
+  const at = (day, ...times) => times.map((t) => run(null, t, day)).join(' ');
+  assert.equal(at(null, '00:00', '06:59', '07:00', '20:59', '21:00'), 'dark dark light light dark');
+  assert.equal(at('08:30-18:15', '08:29', '08:30', '18:14', '18:15'), 'dark light light dark');
+  assert.equal(at('10:00-01:00', '00:59', '01:00', '09:59', '10:00', '23:00'), 'light dark dark light light');
+  assert.equal(at('07:00-07:00', '03:00', '07:00', '20:00'), 'light light light');
+  assert.equal(at('nonsense', '06:59', '07:00'), 'dark light');
+  assert.deepEqual(['light', 'dark', 'device'].map((t) => run(t, '23:00')), ['light', 'dark', undefined]);
+});
