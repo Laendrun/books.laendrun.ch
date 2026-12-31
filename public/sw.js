@@ -1,6 +1,6 @@
 // Keeps a copy of the site's own files, so that the page opens without a connection.
 // The books are kept by ui.js. Nothing under /api/ passes through here.
-const SHELL = ['/', '/style.css', '/ui.js', '/books.js', '/changelog.js', '/decor.js', '/manifest.json', '/icon.svg', '/icon-192.png', '/fonts/figtree.woff2', '/fonts/figtree-ext.woff2', '/fonts/antonio.woff2', '/fonts/young-serif.woff2'];
+const SHELL = ['/', '/style.css', '/ui.js', '/books.js', '/changelog.js', '/decor.js', '/review.js', '/manifest.json', '/icon.svg', '/icon-192.png', '/fonts/figtree.woff2', '/fonts/figtree-ext.woff2', '/fonts/antonio.woff2', '/fonts/young-serif.woff2'];
 const PATIENCE = 4000; // milliseconds to wait for a bad connection before using the copy
 
 // Replaces the copy only when every file has arrived, so that it never mixes two versions of the site.

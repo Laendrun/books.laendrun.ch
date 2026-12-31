@@ -292,10 +292,72 @@ export function readingStreak(books, today) {
 
 // Each day with reading up to today, and how many days in a row that makes: [{ day, run }]. Days are counted from 1970.
 function readingRuns(books, today) {
-  const dates = books.flatMap((b) => b.reads.flatMap((r) => [...r.log.filter((e) => e.p > 0).map((e) => e.d), ...(r.end ? [r.end] : [])]));
-  const days = [...new Set(dates.filter((d) => d <= today))].map((d) => Date.parse(d) / 86400000).sort((a, b) => a - b);
+  const days = [...readingDays(books, today).keys()].map((d) => Date.parse(d) / 86400000);
   let run = 0;
   return days.map((day, i) => ({ day, run: (run = day - 1 === days[i - 1] ? run + 1 : 1) }));
+}
+
+// Map of each day with reading up to today, in order → the pages read on it, or null if nobody can tell.
+// Pages count on the day they were saved. The pages after the last saved one count on the day the book was finished.
+// A book without any saved page only says on which day it was finished, unless it was started that same day.
+export function readingDays(books, today) {
+  const days = new Map();
+  const add = (day, pages) => {
+    if (day <= today) days.set(day, days.get(day) == null && pages == null ? null : (days.get(day) ?? 0) + (pages ?? 0));
+  };
+  for (const { pages, reads } of books) {
+    for (const { start, end, log } of reads) {
+      let far = 0; // the furthest point so far, from 0 to 1: going back to correct a page isn't reading
+      for (const e of log.filter((x) => x.p > 0)) {
+        const at = e.p / e.of, more = Math.max(0, at - far);
+        add(e.d, pages && more ? more * pages : null);
+        far = Math.max(far, at);
+      }
+      if (end) add(end, pages && far < 1 && (far || start === end) ? (1 - far) * pages : null);
+    }
+  }
+  return new Map([...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, n]) => [day, n && Math.max(1, Math.round(n))]));
+}
+
+// The squares of the reading calendar for one year, by week from Monday to Sunday: [[null, { day, level, pages }, ...], ...].
+// Level 0 is a day without reading, null one whose pages are unknown, and `later` marks the days still to come.
+export const LEVELS = [1, 25, 50, 100]; // pages from which a day gets the next colour
+export function calendar(days, year, today) {
+  const weeks = [];
+  for (let t = Date.UTC(year, 0, 1); t < Date.UTC(year + 1, 0, 1); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10), at = (new Date(t).getUTCDay() + 6) % 7;
+    if (!at || !weeks.length) weeks.push(Array(7).fill(null));
+    const pages = days.get(day);
+    weeks.at(-1)[at] = { day, pages, level: pages === null ? null : LEVELS.filter((n) => pages >= n).length, ...(day > today && { later: true }) };
+  }
+  return weeks;
+}
+
+// What the page about one year tells: [{ is, book, value }] with the books that stand out, where the value is
+// a day, a number of pages or days, or a rating. `ties` is how many other books have the best rating too.
+export function yearReview(books, year) {
+  const items = books.flatMap((book) => book.reads.filter((r) => r.end?.startsWith(`${year}-`)).map((read) => ({ book, read })))
+    .sort((a, b) => a.read.end.localeCompare(b.read.end));
+  if (!items.length) return [];
+  const days = ({ read }) => (Date.parse(read.end) - Date.parse(read.start)) / 86400000 + 1;
+  const best = (list, value) => list.reduce((a, b) => (value(b) > value(a) ? b : a)); // the first one, if several are equal
+  const paged = items.filter((x) => x.book.pages), timed = items.filter((x) => x.read.start), rated = items.filter((x) => x.book.rating);
+  const out = [{ is: 'first', book: items[0].book, value: items[0].read.end }];
+  if (items.length > 1) out.push({ is: 'last', book: items.at(-1).book, value: items.at(-1).read.end });
+  if (paged.length) {
+    const long = best(paged, (x) => x.book.pages).book, short = best(paged, (x) => -x.book.pages).book;
+    out.push({ is: 'longest', book: long, value: long.pages });
+    if (short.pages < long.pages) out.push({ is: 'shortest', book: short, value: short.pages });
+  }
+  if (timed.length) {
+    const fast = best(timed, (x) => -days(x) + (x.book.pages ?? 0) / 1e5); // among equals, the longest book
+    out.push({ is: 'fastest', book: fast.book, value: days(fast) });
+  }
+  if (rated.length) {
+    const { book } = best(rated, (x) => x.book.rating);
+    out.push({ is: 'best', book, value: book.rating, ties: new Set(rated.filter((x) => x.book.rating === book.rating).map((x) => x.book)).size - 1 });
+  }
+  return out;
 }
 
 // What earns decorations, for each shelf of shelves(): its books, its pages, the most books finished in one month,

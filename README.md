@@ -6,6 +6,10 @@ A read book can be read again, alone or with its whole series. Each reading keep
 
 The statistics page shows the books and pages read per month or per year, the most-read authors, the average time to finish a book, and the current and longest streak of days with reading. It uses only the dates, page counts and authors already stored. A book counts on the day it was finished. A day counts for the streak if progress was saved or a book was finished on it.
 
+The reading calendar on the same page has one square a day, darker with more pages (`LEVELS` in `public/books.js`). Pages count on the day they were saved, and the rest of a book on the day it was finished. A book finished without any saved progress leaves a day with unknown pages.
+
+"Bilan en PDF" makes one A4 page about a year, to share or download: its shelf, totals, first and last book, longest, shortest, fastest and best rated, and the calendar. `public/review.js` draws it in the browser and writes the PDF itself, so nothing is sent anywhere. The page is a picture, so its text can't be selected. Comments are left out.
+
 Three cats live around the shelves, each in one place on one of the first four bookcases, and change places every day. Each year can also earn 12 decorations for its shelf, from the books and pages read that year, the most books finished in one month, and the longest streak. They are worked out from the books, so nothing extra is stored. The list is `REWARDS` in `public/decor.js`, where the thresholds can be changed.
 
 Tap a cat to stroke it: it purrs, rolls over or changes places with another cat. The shelves and the cats' hats follow the seasons, whose dates are `SEASONS` in `public/decor.js`. With the device's dark theme it is night: the lamp and candle that were earned light up, and the cats sleep together. Some books lie in small piles, but a series is never split between a pile and the shelf. The names that screen readers say for the cats are `called` in `COATS`.

@@ -1,6 +1,7 @@
 // What changed in each version, for "Nouveautés" under Compte. The newest comes first, and its number is the
 // version of the site. Each change that people can notice adds one entry at the top.
 export const CHANGES = [
+  [25, '2026-12-31', 'Calendrier de lecture et bilan de l’année', 'Dans Stats, le calendrier montre un carré par jour, plus foncé quand tu as lu plus de pages. « Bilan en PDF » prépare une page sur ton année, à partager ou à télécharger.'],
   [24, '2026-12-31', 'Relire un livre ou une série', 'Ouvre un livre lu et touche « Relire ce livre », ou « Relire la série » pour remettre toute la série dans « À lire ». Chaque lecture reste sur l’étagère de son année.'],
   [23, '2026-12-30', 'Lien vers mes autres outils', 'Compte contient un lien vers tools.laendrun.ch, où se trouvent mes autres outils.'],
   [22, '2026-12-30', 'Correction du choix de la période', 'Le menu Période de la page Stats fonctionne de nouveau.'],
